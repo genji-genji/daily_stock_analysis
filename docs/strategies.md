@@ -231,3 +231,14 @@ python scripts/test_strategies.py
 - value 用信号日正数 PE TTM 与此前 252 根个股日线比较，至少需要 200 个有效正值，相等计半，分位不超过 50% 才允许开仓。该值只表示自身历史相对位置。
 - both 同时满足上述两项。三组沿用技术入场和固定持有规则，不叠加 filtered 的 ROE 门槛。缺失值不通过。观察结果时同时检查有效样本数、平均仓位与回撤。
 - difference_without_stock 是剔除该股票后其余股票等权组合的现金流组累计收益减去技术组累计收益。各股票资金独立复投，因此可以从单股收益直接求均值。该检查仅用于识别结果集中性。
+
+### 连续持仓的年度和压力期对照
+
+先用 portfolio_replay.py 运行包含上年末的连续区间，传入 --compare-exits 或 --quality 生成 buy_hold。建议从第一个评价年度前一年开始，保证持仓和指标预热。请用完整的指数日历，输入缺少年底最后几日时只代表截至输入末日的结果。
+
+```powershell
+.venv/Scripts/python scripts/annual_review.py data/cd_2026/nav.csv --first-year 2025 --out data/cd_2026/annual_review.csv
+.venv/Scripts/python scripts/test_annual_review.py
+```
+
+year 从上年最后一条收盘净值算起，不重置仓位。stress 按基准在该年度内的最大收盘回撤确定共同峰谷日期，包含上年末基点，单调不跌时省略。这是事后诊断窗口，不能用于产生交易信号。total_return 为区间收益，drawdown 为策略自身区间最大回撤，excess 是相对指数收益差，exposure 为平均收盘仓位。core60 在模拟起点以 60% 买入持有和 40% 纯技术分配初始资金，两部分独立复投，比例随净值漂移。
