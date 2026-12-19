@@ -39,3 +39,31 @@ it('keeps candidate research usable if risk data fails', async () => {
   fireEvent.click(screen.getByText('移出自选'));
   expect(localStorage.getItem('dsa.investment.watch.v1')).toBe('[]');
 });
+
+it('keeps due notes across reloads and isolates symbols', async () => {
+  localStorage.clear();
+  const page = <MemoryRouter><InvestmentPage /></MemoryRouter>;
+  const first = render(page);
+  const lookup = (code: string) => {
+    fireEvent.change(screen.getByPlaceholderText('六位 A 股代码'), {target:{value:code}});
+    fireEvent.click(screen.getByText('查看趋势'));
+  };
+  lookup('600519');
+  fireEvent.change(screen.getByLabelText('关注理由'), {target:{value:'现金流稳定'}});
+  fireEvent.change(screen.getByLabelText('失效条件'), {target:{value:'连续下滑'}});
+  fireEvent.change(screen.getByLabelText('复核日期'), {target:{value:'2020-01-01'}});
+  fireEvent.click(screen.getByText('保存记录'));
+  expect(screen.getByText('已保存')).toBeInTheDocument();
+  lookup('000001');
+  expect(screen.getByLabelText('关注理由')).toHaveValue('');
+  first.unmount();
+  render(page);
+  fireEvent.click(screen.getByText('现金流稳定'));
+  expect(screen.getByLabelText('失效条件')).toHaveValue('连续下滑');
+  expect(screen.getByText(/到期复核/)).toBeInTheDocument();
+  await screen.findByText('均线多头排列');
+  vi.spyOn(window, 'confirm').mockReturnValueOnce(true);
+  fireEvent.click(screen.getByText('删除记录'));
+  expect(screen.queryByText('现金流稳定')).not.toBeInTheDocument();
+  vi.restoreAllMocks();
+});

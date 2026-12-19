@@ -38,6 +38,20 @@ const card = 'min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm';
 const row = 'flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-3 last:border-0';
 const btn = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface disabled:opacity-50';
 const muted = 'text-sm text-secondary-text';
+type Thesis = { code: string; reason: string; invalidation: string; due: string };
+const thesisKey = 'dsa.investment.theses.v1';
+
+function readTheses(): Thesis[] | null {
+  try {
+    const data = JSON.parse(localStorage.getItem(thesisKey) ?? '[]');
+    if (!Array.isArray(data) || !data.every(item => item && typeof item.code === 'string'
+      && /^[0-9]{6}$/.test(item.code) && typeof item.reason === 'string'
+      && typeof item.invalidation === 'string' && typeof item.due === 'string'
+      && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(item.due))) return null;
+    return data;
+  } catch { return null; }
+}
+
 const watchKey = 'dsa.investment.watch.v1';
 
 export default function InvestmentPage() {
@@ -53,6 +67,23 @@ export default function InvestmentPage() {
       return Array.isArray(data) ? data.filter(c => typeof c === 'string' && /^\d{6}$/.test(c)) : [];
     } catch { return []; }
   });
+  const [notes, setNotes] = useState(readTheses);
+  const [notice, setNotice] = useState<'saved' | 'error' | 'removed' | null>(null);
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  const current = notes?.find(n => n.code === symbol);
+  const ordered = [...(notes ?? [])].sort((a,b) => a.due.localeCompare(b.due));
+  const due = ordered.filter(n => n.due <= today);
+  const saveNote = (note?: Thesis) => {
+    const latest = readTheses();
+    if (!latest) { setNotice('error'); return; }
+    const next = latest.filter(n => n.code !== symbol);
+    if (note) next.push(note);
+    try {
+      localStorage.setItem(thesisKey, JSON.stringify(next));
+      setNotes(next);
+      setNotice(note ? 'saved' : 'removed');
+    } catch { setNotice('error'); }
+  };
   const [storageError, setStorageError] = useState(false);
   const account = useRead(snapshot, String(version));
   const risks = useRead(risk, String(version));
@@ -75,6 +106,7 @@ export default function InvestmentPage() {
   const loading = t('读取中…','Loading…');
   const failure = t('读取失败，请检查服务后刷新。','Unavailable. Check the service and refresh.');
   const pick = (code: string) => {
+    setNotice(null);
     retry(v => v+1);
     select(code.replace(/^(sh|sz|bj)/i, '').replace(/\.(sh|sz|bj)$/i, ''));
     document.getElementById('timing')?.scrollIntoView?.({block: 'nearest'});
@@ -114,6 +146,9 @@ export default function InvestmentPage() {
           <div>{t('当前回撤','Drawdown')}<p className="text-xl">{r.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p></div>
           <div>{t('最大个股权重','Top weight')}<p className="text-xl">{r.concentration?.topWeightPct != null ? r.concentration.topWeightPct + '%' : '—'}</p></div>
         </div> : <p>{risks?.failed ? failure : loading}</p>}
+        {due.length > 0 && <p className="my-2 rounded-lg bg-amber-500/10 p-2">
+          {t('到期复核','Reviews due')} · {due.map(n => <button key={n.code} className="mx-1 underline"
+            onClick={() => pick(n.code)}>{n.code}</button>)}</p>}
         {flags.map(flag => <p key={String(flag)} className="mt-2 rounded-lg bg-amber-500/10 p-2">{flag}</p>)}
         <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>
       </section>
@@ -156,7 +191,11 @@ export default function InvestmentPage() {
           {/^\d{6}$/.test(symbol) && <button className={btn} onClick={toggle}>{watch.includes(symbol) ?
             t('移出自选','Remove') : t('加入自选','Watch')}</button>}</div>
           {!chart ? loading : chart.failed ? failure : !signals ? t('需要至少60根有效且日期唯一的日线。','Need at least 60 distinct daily closes.') :
-            <><p className={muted}>{signals.date} · {chart.value?.priceAdjustment || t('复权口径未知','Adjustment unknown')}</p>
+            <><p className={muted}>{signals.date} · {chart.value?.priceAdjustment === 'forward' ? t('前复权','Forward adjusted') :
+              chart.value?.priceAdjustment === 'backward' ? t('后复权','Backward adjusted') :
+              chart.value?.priceAdjustment === 'unadjusted' ? t('不复权','Unadjusted') : t('复权口径未知','Adjustment unknown')}</p>
+            {Math.abs(Date.parse(today) - Date.parse(signals.date)) > 3 * 86400000 &&
+              <p role="alert" className="my-2 rounded-lg bg-amber-500/10 p-2">{t('行情日期相差超过 3 个自然日，请检查休市、停牌或数据延迟。','Quote date differs by over 3 calendar days. Check holidays, suspensions or delays.')}</p>}
             <div className="mt-2 text-xl">{signals.state === 'rising' ? t('均线多头排列','Uptrend') :
               signals.state === 'falling' ? t('均线空头排列','Downtrend') : t('均线分化','Mixed trend')}</div>
             <svg role="img" aria-label={t('收盘价走势','Closing prices')} viewBox="0 0 500 114" className="my-3 w-full text-teal-500">
@@ -165,6 +204,39 @@ export default function InvestmentPage() {
             <p>{t('距60日收盘高点','From 60-day high')} {formatSignedPct(signals.fromPeak)}</p>
             <p className={muted}>{t('按收盘价、20日线、60日线的相对顺序分类。请核对行情日期，趋势不代表未来收益。','Based on close, MA20 and MA60 ordering. Check the date. Trends do not predict returns.')}</p></>}
           </>}
+        {notes && /^[0-9]{6}$/.test(symbol) && <form key={symbol + (current ? '-edit' : '-new')}
+          className="mt-5 grid gap-3 border-t border-border pt-4" onChange={() => setNotice(null)}
+          onSubmit={e => {
+            e.preventDefault();
+            const data = new FormData(e.currentTarget);
+            const reason = String(data.get('reason')).trim();
+            const invalidation = String(data.get('invalidation')).trim();
+            if (!reason || !invalidation) { setNotice('error'); return; }
+            saveNote({code:symbol, reason, invalidation, due:String(data.get('due'))});
+          }}>
+          <h3>{t('投资逻辑','Investment thesis')} · {symbol}</h3>
+          <p className={muted}>{t('仅保存在此浏览器，同一浏览器的使用者可见。请勿填写账户隐私。','Visible to users of this browser only. Avoid private account details.')}</p>
+          <label>{t('关注理由','Rationale')}<textarea name="reason" required maxLength={1000}
+            defaultValue={current?.reason} className="block w-full rounded-lg border border-border bg-transparent p-2"/></label>
+          <label>{t('失效条件','Invalidation criteria')}<textarea name="invalidation" required maxLength={1000}
+            defaultValue={current?.invalidation} className="block w-full rounded-lg border border-border bg-transparent p-2"/></label>
+          <label>{t('复核日期','Review date')} <input type="date" required name="due" defaultValue={current?.due}
+            className={btn + ' bg-transparent'}/></label>
+          <div className="flex flex-wrap gap-2"><button className={btn}>{t('保存记录','Save note')}</button>
+            {current && <button type="button" className={btn} onClick={() => {
+              if (window.confirm(t('删除这只股票的复核记录？','Delete this review note?'))) saveNote();
+            }}>{t('删除记录','Delete note')}</button>}</div>
+          {notice && <p role="status">{notice === 'saved' ? t('已保存','Saved') : notice === 'removed' ?
+            t('已删除','Removed') : t('保存失败，请检查内容或浏览器存储。','Check your fields or browser storage.')}</p>}
+        </form>}
+      </section>
+      <section className={card + ' md:col-span-2'}>
+        <h2>{t('复核日历','Review calendar')} · {today}</h2>
+        {!notes ? <p role="alert">{t('无法读取本地记录，已停止写入。','Cannot read notes. Writes disabled.')}</p> :
+          !ordered.length && <p className={muted}>{t('选择股票后记录关注理由和失效条件，到期在风险复核中提示。','Select a stock to add a note. Due reviews appear in Risk checks.')}</p>}
+        {ordered.map(n => <button key={n.code} onClick={() => pick(n.code)} className={row + ' w-full text-left'}>
+          <strong>{n.code}</strong><span className="min-w-0 flex-1 truncate">{n.reason}</span>
+          <span>{n.due <= today && t('待复核 · ','Due · ')}{n.due}</span></button>)}
       </section>
     </div>
   </div>;
