@@ -5,7 +5,7 @@ import pandas as pd
 
 
 def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, cost_bps,
-             min_roe=None, exit_rule='fixed'):
+             min_roe=None, exit_rule='fixed', eligible=None):
     if exit_rule not in ('fixed', 'ma20', 'atr3'):
         raise ValueError('Unknown exit rule')
     codes = tuple(dict.fromkeys(codes))
@@ -78,6 +78,8 @@ def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, c
             pending = False
             rec = signals.get((code, day))
             if units or day not in stock.index or not rec or rec.direction <= 0:
+                continue
+            if eligible is not None and not eligible[code].get(day, False):
                 continue
             if min_roe is not None:
                 annual = rec.detail.get("annual") or {}

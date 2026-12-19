@@ -217,3 +217,17 @@ python scripts/test_strategies.py
 - buy_hold 在区间首日开盘等分资金买入同一批股票，扣除买入成本，持有至末日收盘估值。首日缺行情会终止比较。
 
 复盘样例使用 sh600519,sz000333,sh600036,sh600900,sh601088,sz000651,sh600887,sh601318。行情覆盖 2019 至 2025 年，回填最近 1500 根日线，分别从 2020 和 2023 年初开始计算三年。示例固定持有 20 日，双边 15 基点，年报 ROE 门槛 0.25。股票为事后挑选，样本含存续偏差，两段均用于探索，无法替代独立样本外验证。
+
+### 非金融股现金流和估值对照
+
+使用上节的年报和日线，示例去掉银行和保险，所有变体共用剩余六只股票。下载现金流仅需一次。年报与现金流按股票代码、报告期、公告日一一匹配，公告次日开始可用。若数据商没有提供原始版本，仍可能存在修订偏差。
+
+```powershell
+.venv/Scripts/python scripts/annual_cash.py data/cd_eight/annual.csv data/cd_eight/cash.csv
+.venv/Scripts/python scripts/portfolio_replay.py --csv data/cd_eight/bars.csv --store data/cd_eight/bars.annual.signals.jsonl --quality data/cd_eight/annual.csv data/cd_eight/cash.csv --codes sh600519,sz000333,sh600900,sh601088,sz000651,sh600887 --start 2023-01-01 --end 2025-12-31 --min-roe 0.25 --out data/cd_eight/quality_demo.csv
+```
+
+- cash 要求最新已公告年报净利润为正且 CFOToNP 至少为 1。未按行业调整，请自行限定非金融样本。
+- value 用信号日正数 PE TTM 与此前 252 根个股日线比较，至少需要 200 个有效正值，相等计半，分位不超过 50% 才允许开仓。该值只表示自身历史相对位置。
+- both 同时满足上述两项。三组沿用技术入场和固定持有规则，不叠加 filtered 的 ROE 门槛。缺失值不通过。观察结果时同时检查有效样本数、平均仓位与回撤。
+- difference_without_stock 是剔除该股票后其余股票等权组合的现金流组累计收益减去技术组累计收益。各股票资金独立复投，因此可以从单股收益直接求均值。该检查仅用于识别结果集中性。

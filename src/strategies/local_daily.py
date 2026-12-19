@@ -43,7 +43,10 @@ def attach_annual(frames, reports):
             or (reports.report_date >= reports.announce_date).any()
             or not reports.report_date.dt.is_year_end.all()):
         raise ValueError("Invalid or ambiguous annual reporting dates")
-    for name in ["roeAvg", "netProfit"]:
+    metrics = ["roeAvg", "netProfit"]
+    if "CFOToNP" in reports:
+        metrics.append("CFOToNP")
+    for name in metrics:
         reports[name] = pd.to_numeric(reports[name])
     result = dict(frames)
     for code, group in reports.groupby("code"):
@@ -52,7 +55,7 @@ def attach_annual(frames, reports):
         group = group.sort_values(["announce_date", "report_date"])
         # A late correction to an older year must not replace a newer annual report.
         group = group.loc[group.report_date == group.report_date.cummax()]
-        columns = ["announce_date", "report_date", "roeAvg", "netProfit"]
+        columns = ["announce_date", "report_date", *metrics]
         result[code] = pd.merge_asof(
             frames[code].sort_values("date"), group[columns],
             left_on="date", right_on="announce_date", direction="backward",

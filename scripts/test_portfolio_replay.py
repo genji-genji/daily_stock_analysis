@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.strategies.evaluation import SignalRecord
 from src.strategies.portfolio import simulate
+from src.strategies.quality import factors, quality_panel
 
 
 class PortfolioTests(unittest.TestCase):
@@ -35,6 +36,27 @@ class PortfolioTests(unittest.TestCase):
             self.assertEqual(curve.early_exits.tolist(), [0, 0, 0, 0, 1])
             self.assertAlmostEqual(curve.nav.iloc[-1], .8)
             self.assertAlmostEqual(curve.nav.iloc[-2], .9)
+
+    def test_point_in_time_quality(self):
+        bars = self.frames["a"].assign(peTTM=[10, 20, 15, 15, -1])
+        annual = pd.DataFrame([dict(code="a", report_date="2023-12-31",
+                                    announce_date="2024-01-02", netProfit=5, roeAvg=.2)])
+        cash = annual.assign(CFOToNP=1.)
+        panel = quality_panel({"a": bars}, annual, cash, ["a"])["a"]
+        self.assertEqual(panel.cash.tolist(), [False, False, True, True, True])
+        self.assertFalse(panel.value.any())
+        short = factors(panel.reset_index().assign(peTTM=bars.peTTM), 3, 2)
+        self.assertAlmostEqual(short.pe_percentile.iloc[2], .5)
+        self.assertAlmostEqual(short.pe_percentile.iloc[3], .5)
+        self.assertFalse(short.value.iloc[-1])
+        with self.assertRaises(ValueError):
+            quality_panel({"a": bars}, annual, cash.assign(announce_date="2024-01-03"), ["a"])
+
+    def test_eligibility_on_signal_day(self):
+        screen = {"a": {pd.Timestamp("2024-01-02"): True}, "b": {}}
+        curve = simulate(self.frames, self.records, ["a", "b"], "index", "test",
+                         "2024-01-01", "2024-01-05", 2, 0, eligible=screen)
+        self.assertEqual(curve.entries.sum(), 0)
 
     def test_cash_and_costs(self):
         curve = self.replay(20)
