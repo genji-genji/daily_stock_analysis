@@ -283,6 +283,21 @@ def screening_screen(
     )
 
 
+@router.post("/screen/rules")
+def screening_rules(
+    request: ScreeningScreenRequest,
+    config: Config = Depends(get_config_dep),
+    db_manager: DatabaseManager = Depends(get_database_manager),
+) -> Dict[str, Any]:
+    """Run the local scorecard without model, news or external post-analysis."""
+    if request.market != "cn":
+        raise HTTPException(status_code=400, detail="Only A shares are supported")
+    return _service(config, db_manager).screen(
+        strategy=request.strategy, market=request.market,
+        max_results=request.max_results, rules_only=True,
+    )
+
+
 @router.get("/history")
 def screening_history(
     limit: int = Query(20, ge=1, le=100),

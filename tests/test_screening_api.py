@@ -2314,6 +2314,23 @@ class ScreeningOpportunitiesApiTestCase(unittest.TestCase):
         self.assertEqual(caught.exception.detail["error"], "screening_unavailable")
         self.assertEqual(caught.exception.detail.get("diagnostics", {}).get("reason"), "unexpected_exception")
 
+    def test_rules_only_bypasses_configured_models_and_news(self):
+        config = self._config(enabled=True)
+        with patch.object(screening_service, "run_screening_pipeline", return_value={"candidates": []}) as run, \
+             patch.object(screening_service, "_enrich_candidates_with_dsa") as enrich:
+            result = screening_endpoint.screening_rules(
+                screening_endpoint.ScreeningScreenRequest(strategy="quality_value"),
+                config=config, db_manager=None,
+            )
+        options = run.call_args.kwargs
+        self.assertFalse(options["use_llm"])
+        self.assertIsNone(options["context"])
+        self.assertFalse(options["collect_llm_candidate_context"])
+        self.assertFalse(options["config"].has_llm_config())
+        self.assertEqual(options["post_analyzers"], ["scorecard"])
+        self.assertFalse(result["dsa_enrichment"]["enabled"])
+        enrich.assert_not_called()
+
     def test_screen_rejects_when_disabled(self) -> None:
         config = self._config(enabled=False)
 

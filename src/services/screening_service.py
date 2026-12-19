@@ -1214,6 +1214,7 @@ class ScreeningService:
         market: str,
         max_results: int,
         selection_seed: str = "",
+        rules_only: bool = False,
         progress_callback: Callable[[int, str], None] | None = None,
     ) -> Dict[str, Any]:
         _ensure_screening_enabled(self.config)
@@ -1223,15 +1224,24 @@ class ScreeningService:
 
         candidate_context_cache: Dict[str, Dict[str, Any]] = {}
         try:
-            raw = _call_screening_screen(
-                strategy,
-                market,
-                max_results,
-                self.config,
-                selection_seed=selection_seed,
-                progress_callback=progress_callback,
-                candidate_context_cache=candidate_context_cache,
-            )
+            if rules_only:
+                # Do not inherit configured LLM, remote analyzer or provider callbacks.
+                raw = run_screening_pipeline(
+                    strategy, market=market, max_output=max_results, use_llm=False,
+                    selection_seed="", context=None, config=ScreeningPipelineConfig(),
+                    post_analyzers=["scorecard"], collect_llm_candidate_context=False,
+                    daily_enrich=False, deep_analysis=False,
+                )
+            else:
+                raw = _call_screening_screen(
+                    strategy,
+                    market,
+                    max_results,
+                    self.config,
+                    selection_seed=selection_seed,
+                    progress_callback=progress_callback,
+                    candidate_context_cache=candidate_context_cache,
+                )
         except ValueError as exc:
             raise HTTPException(
                 status_code=400,
@@ -1264,12 +1274,15 @@ class ScreeningService:
             factor_weights=strategy_factor_weights,
         )
         selected = candidates[:max_results]
-        _emit_screening_progress(
-            progress_callback,
-            92,
-            "正在补充入选股票的新闻与事件",
-        )
-        selected, dsa_enrichment = _enrich_candidates_with_dsa(selected, candidate_context_cache=candidate_context_cache)
+        if rules_only:
+            dsa_enrichment = {"enabled": False, "enriched_count": 0}
+        else:
+            _emit_screening_progress(
+                progress_callback,
+                92,
+                "正在补充入选股票的新闻与事件",
+            )
+            selected, dsa_enrichment = _enrich_candidates_with_dsa(selected, candidate_context_cache=candidate_context_cache)
         selected = [
             _attach_candidate_explanations(
                 candidate,

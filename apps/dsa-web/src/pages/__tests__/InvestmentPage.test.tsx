@@ -15,7 +15,7 @@ vi.mock('../../api/portfolio', () => ({portfolioApi: {
 }}));
 vi.mock('../../api/screening', () => ({screeningApi:{
   getHistory: async () => ({runs:[]}),
-  screen: async () => ({candidateCount:1, candidates:[{code:'000001',name:'样本',reason:'测试'}]}),
+  screenRules: async () => ({candidateCount:1, candidates:[{code:'000001',name:'样本',reason:'测试'}]}),
 }}));
 vi.mock('../../api/stocks', () => ({stocksApi:{getHistory: async () => ({data: bars})}}));
 

@@ -384,6 +384,13 @@ export const screeningApi = {
     return toCamelCase<ScreeningStatus>(response.data);
   },
 
+  async screenRules(strategy: string): Promise<ScreeningScreenResponse> {
+    const response = await apiClient.post<Record<string, unknown>>('/api/v1/screening/screen/rules', {
+      market: 'cn', strategy, max_results: 10,
+    }, { timeout: SCREENING_SCREEN_TIMEOUT_MS });
+    return toCamelCase<ScreeningScreenResponse>(response.data);
+  },
+
   async screen(payload: { market: string; strategy: string; maxResults: number }): Promise<ScreeningScreenResponse> {
     const response = await apiClient.post<Record<string, unknown>>('/api/v1/screening/screen', {
       market: payload.market,

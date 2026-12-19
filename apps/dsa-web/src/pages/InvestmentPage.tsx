@@ -25,7 +25,7 @@ const history = (key: string) => stocksApi.getHistory(key.split(':')[0], 120);
 async function candidates(key: string) {
   const [strategy, mode] = key.split(':');
   if (mode === 'run') {
-    const result = await screeningApi.screen({market: 'cn', strategy, maxResults: 10});
+    const result = await screeningApi.screenRules(strategy);
     return {result, date: new Date().toLocaleString()};
   }
   const list = await screeningApi.getHistory({market: 'cn', strategy, limit: 1});
@@ -165,10 +165,12 @@ export default function InvestmentPage() {
           <button className={btn} disabled={!pool} onClick={() => setQuery(strategy + ':run:' + Date.now())}>
             {t('运行筛选','Run screen')}</button>
         </div>
-        <p className={muted}>{t('运行会沿用选股设置，可能调用模型。','Uses screening settings and may call a model.')}</p>
+        <p className={muted}>{t('此处仅用规则和行情快照，不调用模型。历史结果可能包含模型排序。','New runs use snapshot rules only. Past results may include model ranking.')}</p>
         {!pool ? loading : pool.failed ? t('无法筛选，请在完整筛选中检查配置。','Check screening settings.') :
           !pool.value ? t('暂无历史，运行筛选后查看。','Run a screen to see candidates.') :
           <><p className={muted}>{pool.value.date} · {pool.value.result.candidateCount} {t('只','stocks')}</p>
+          <p className={muted}>{pool.value.result.llmRanked ? t('模型排序','Model ranked') :
+            t('因子排序','Factor ranked')} · {t('快照样本','Snapshot size')} {pool.value.result.snapshotCount ?? '—'}</p>
           {pool.value.result.warnings?.map((w,i) => <p key={i}>{w}</p>)}
           {pool.value.result.candidates.slice(0,10).map(c => <button key={c.code} className={row + ' w-full text-left'}
             onClick={() => pick(c.code)}><strong>{c.name} · {c.code}</strong>
