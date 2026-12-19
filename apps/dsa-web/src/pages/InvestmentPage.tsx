@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { portfolioApi } from '../api/portfolio';
+import { screeningApi } from '../api/screening';
+import { stocksApi } from '../api/stocks';
+import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { trendOf } from '../utils/investment';
+import { formatSignedPct } from '../utils/portfolioFormat';
+
+function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
+  const [state, setState] = useState<{key: string; value?: T; failed?: boolean}>();
+  useEffect(() => {
+    if (!key) return;
+    let live = true;
+    loader(key).then(value => { if (live) setState({key, value}); })
+      .catch(() => { if (live) setState({key, failed: true}); });
+    return () => { live = false; };
+  }, [key, loader]);
+  return state?.key === key ? state : undefined;
+}
+
+const snapshot = () => portfolioApi.getSnapshot({ includeRealtime: false });
+const risk = () => portfolioApi.getRisk({ includeRealtime: false });
+const history = (key: string) => stocksApi.getHistory(key.split(':')[0], 120);
+async function candidates(key: string) {
+  const [strategy, mode] = key.split(':');
+  if (mode === 'run') {
+    const result = await screeningApi.screen({market: 'cn', strategy, maxResults: 10});
+    return {result, date: new Date().toLocaleString()};
+  }
+  const list = await screeningApi.getHistory({market: 'cn', strategy, limit: 1});
+  if (!list.runs.length) return null;
+  const run = await screeningApi.getRun(list.runs[0].runId);
+  return {result: run.result, date: run.createdAt};
+}
+
+const card = 'min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm';
+const row = 'flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-3 last:border-0';
+const btn = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface disabled:opacity-50';
+const muted = 'text-sm text-secondary-text';
+const watchKey = 'dsa.investment.watch.v1';
+
+export default function InvestmentPage() {
+  const { language } = useUiLanguage();
+  const t = (zh: string, en: string) => language === 'en' ? en : zh;
+  const [version, refresh] = useState(1);
+  const [query, setQuery] = useState('quality_value:history:1');
+  const [symbol, select] = useState('');
+  const [lookup, retry] = useState(0);
+  const [watch, setWatch] = useState<string[]>(() => {
+    try {
+      const data = JSON.parse(localStorage.getItem(watchKey) || '[]');
+      return Array.isArray(data) ? data.filter(c => typeof c === 'string' && /^\d{6}$/.test(c)) : [];
+    } catch { return []; }
+  });
+  const [storageError, setStorageError] = useState(false);
+  const account = useRead(snapshot, String(version));
+  const risks = useRead(risk, String(version));
+  const pool = useRead(candidates, query);
+  const chart = useRead(history, symbol ? symbol + ':' + version + ':' + lookup : '');
+  const signals = chart?.value && trendOf(chart.value.data);
+  const strategy = query.split(':')[0];
+  const portfolio = account?.value;
+  const positions = portfolio?.accounts.flatMap(a => a.positions.map(p => ({...p, account: a.accountName, id: a.accountId})));
+  const r = risks?.value;
+  const flags = [
+    r?.concentration?.alert && t('单股集中度超限', 'Stock weight limit'),
+    r?.sectorConcentration?.alert && t('行业集中度超限', 'Sector weight limit'),
+    r?.drawdown?.alert && t('组合回撤超限', 'Drawdown limit'),
+    r?.stopLoss?.nearAlert && t('接近止损线', 'Near loss limit'),
+    !!r?.stopLoss?.triggeredCount && t('触及止损线', 'Loss limit reached'),
+    (r?.drawdown?.fxStale || portfolio?.fxStale) && t('汇率已过期', 'Stale FX'),
+    (portfolio?.dataQuality === 'partial' || positions?.some(p => p.priceStale || p.priceAvailable === false)) && t('部分持仓估价不完整', 'Incomplete valuation'),
+  ].filter(Boolean);
+  const loading = t('读取中…','Loading…');
+  const failure = t('读取失败，请检查服务后刷新。','Unavailable. Check the service and refresh.');
+  const pick = (code: string) => {
+    retry(v => v+1);
+    select(code.replace(/^(sh|sz|bj)/i, '').replace(/\.(sh|sz|bj)$/i, ''));
+    document.getElementById('timing')?.scrollIntoView?.({block: 'nearest'});
+  };
+  const toggle = () => {
+    const next = watch.includes(symbol) ? watch.filter(c => c !== symbol) : [...watch, symbol];
+    setWatch(next);
+    try { localStorage.setItem(watchKey, JSON.stringify(next)); setStorageError(false); }
+    catch { setStorageError(true); }
+  };
+  return <div className="mx-auto max-w-7xl space-y-5 px-3 pb-12 pt-4 text-foreground">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div><h1 className="text-2xl font-semibold">{t('投资研究中心','Investment desk')}</h1>
+        <p className={muted}>{t('A 股 · 波段与中长线','A shares · Swing and long-term research')}</p></div>
+      <button className={btn} onClick={() => {refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
+        {t('刷新数据','Refresh')}</button>
+    </header>
+    <div className="grid gap-4 md:grid-cols-2">
+      <section className={card}>
+        <div className="flex justify-between"><h2>{t('持仓概览','Holdings')}</h2>
+          <Link className="underline" to="/portfolio">{t('管理账户','Accounts')}</Link></div>
+        {portfolio ? <>
+          <div className="my-3 text-2xl tabular-nums">{portfolio.currency} {portfolio.totalEquity?.toLocaleString()}</div>
+          <p className={muted}>{portfolio.asOf} · {t('浮动盈亏','Unrealized')} {portfolio.unrealizedPnl?.toLocaleString()}</p>
+          {!positions?.length && <p>{t('暂无持仓，可在账户中录入交易。','No positions. Record trades in Accounts.')}</p>}
+          <div className="max-h-56 overflow-auto">{positions?.map(p => <div key={p.id + ':' + p.symbol} className={row}>
+            <button className="underline" onClick={() => pick(p.symbol)}>{p.symbol}</button>
+            <span className={muted}>{p.account} · {p.priceDate || '—'}</span>
+            <span>{p.priceAvailable === false ? '—' : formatSignedPct(p.unrealizedPnlPct)} {p.priceStale && t('滞后','Stale')}</span>
+          </div>)}</div>
+        </> : <p className={muted}>{account?.failed ? failure : loading}</p>}
+      </section>
+      <section className={card}>
+        <div className="flex justify-between"><h2>{t('风险复核','Risk checks')}</h2>
+          <Link className="underline" to="/alerts">{t('预警管理','Alerts')}</Link></div>
+        {r ? <div className="my-4 grid grid-cols-2 gap-3">
+          <div>{t('当前回撤','Drawdown')}<p className="text-xl">{r.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p></div>
+          <div>{t('最大个股权重','Top weight')}<p className="text-xl">{r.concentration?.topWeightPct != null ? r.concentration.topWeightPct + '%' : '—'}</p></div>
+        </div> : <p>{risks?.failed ? failure : loading}</p>}
+        {flags.map(flag => <p key={String(flag)} className="mt-2 rounded-lg bg-amber-500/10 p-2">{flag}</p>)}
+        <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>
+      </section>
+      <section className={card}>
+        <div className="flex items-center justify-between"><h2>{t('候选股票','Candidates')}</h2>
+          <Link className="underline" to="/screening">{t('完整筛选','Screening')}</Link></div>
+        <div className="my-3 flex flex-wrap gap-2">
+          <select aria-label={t('策略','Strategy')} className={btn + ' bg-card'} value={strategy}
+            onChange={e => setQuery(e.target.value + ':history:' + Date.now())}>
+            <option value="quality_value">{t('稳健价值','Quality value')}</option>
+            <option value="momentum_quality">{t('趋势质量','Momentum quality')}</option>
+            <option value="blue_chip_income">{t('蓝筹红利','Blue chip income')}</option>
+          </select>
+          <button className={btn} disabled={!pool} onClick={() => setQuery(strategy + ':run:' + Date.now())}>
+            {t('运行筛选','Run screen')}</button>
+        </div>
+        <p className={muted}>{t('运行会沿用选股设置，可能调用模型。','Uses screening settings and may call a model.')}</p>
+        {!pool ? loading : pool.failed ? t('无法筛选，请在完整筛选中检查配置。','Check screening settings.') :
+          !pool.value ? t('暂无历史，运行筛选后查看。','Run a screen to see candidates.') :
+          <><p className={muted}>{pool.value.date} · {pool.value.result.candidateCount} {t('只','stocks')}</p>
+          {pool.value.result.warnings?.map((w,i) => <p key={i}>{w}</p>)}
+          {pool.value.result.candidates.slice(0,10).map(c => <button key={c.code} className={row + ' w-full text-left'}
+            onClick={() => pick(c.code)}><strong>{c.name} · {c.code}</strong>
+            <span className={muted}>{c.riskSummary}</span><span className="w-full text-sm">{c.reason}</span></button>)}</>}
+      </section>
+      <section className={card} id="timing">
+        <h2>{t('趋势与自选','Trend and watchlist')}</h2>
+        <form className="my-3 flex gap-2" onSubmit={e => {
+          e.preventDefault(); pick(String(new FormData(e.currentTarget).get('code')));
+        }}>
+          <input className="min-w-0 flex-1 rounded-lg border border-border bg-transparent px-3" name="code"
+            required pattern="[0-9]{6}" inputMode="numeric" placeholder={t('六位 A 股代码','Six-digit A-share code')}/>
+          <button className={btn}>{t('查看趋势','View trend')}</button>
+        </form>
+        <div className="flex flex-wrap gap-2">{watch.map(c => <button key={c} className={btn} onClick={() => pick(c)}>{c}</button>)}</div>
+        <p className={muted}>{t('自选代码仅保存在此浏览器。','Watchlist codes stay in this browser.')}</p>
+        {storageError && <p role="alert">{t('保存失败，刷新后可能丢失。','Could not save changes.')}</p>}
+        {!symbol ? <p className="mt-5">{t('点击候选股或持仓，查看最近日线。','Choose a candidate or position to see daily prices.')}</p> :
+          <><div className={row}><strong>{symbol} {chart?.value?.stockName}</strong>
+          {/^\d{6}$/.test(symbol) && <button className={btn} onClick={toggle}>{watch.includes(symbol) ?
+            t('移出自选','Remove') : t('加入自选','Watch')}</button>}</div>
+          {!chart ? loading : chart.failed ? failure : !signals ? t('需要至少60根有效且日期唯一的日线。','Need at least 60 distinct daily closes.') :
+            <><p className={muted}>{signals.date} · {chart.value?.priceAdjustment || t('复权口径未知','Adjustment unknown')}</p>
+            <div className="mt-2 text-xl">{signals.state === 'rising' ? t('均线多头排列','Uptrend') :
+              signals.state === 'falling' ? t('均线空头排列','Downtrend') : t('均线分化','Mixed trend')}</div>
+            <svg role="img" aria-label={t('收盘价走势','Closing prices')} viewBox="0 0 500 114" className="my-3 w-full text-teal-500">
+              <polyline points={signals.line} fill="none" stroke="currentColor" strokeWidth="2.5"/></svg>
+            <p className="tabular-nums">{t('收盘','Close')} {signals.close.toFixed(2)} · MA20 {signals.ma20.toFixed(2)} · MA60 {signals.ma60.toFixed(2)}</p>
+            <p>{t('距60日收盘高点','From 60-day high')} {formatSignedPct(signals.fromPeak)}</p>
+            <p className={muted}>{t('按收盘价、20日线、60日线的相对顺序分类。请核对行情日期，趋势不代表未来收益。','Based on close, MA20 and MA60 ordering. Check the date. Trends do not predict returns.')}</p></>}
+          </>}
+      </section>
+    </div>
+  </div>;
+}
