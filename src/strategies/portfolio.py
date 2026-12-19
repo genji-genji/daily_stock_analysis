@@ -5,7 +5,9 @@ import pandas as pd
 
 
 def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, cost_bps,
-             min_roe=None):
+             min_roe=None, exit_rule='fixed'):
+    if exit_rule not in ('fixed', 'ma20', 'atr3'):
+        raise ValueError('Unknown exit rule')
     codes = tuple(dict.fromkeys(codes))
     if not codes or benchmark in codes or horizon < 2 or not 0 <= cost_bps < 10000:
         raise ValueError("Invalid universe, holding period or costs")
@@ -23,8 +25,21 @@ def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, c
     result["invested"] = 0.0
     result["entries"] = 0
     result["exits"] = 0
+    result["early_exits"] = 0
     for code in codes:
-        stock = frames[code].set_index("date").sort_index().loc[start:end]
+        history = frames[code].set_index("date").sort_index().loc[:end]
+        if exit_rule == "ma20":
+            ma = history.close.rolling(20).mean()
+        elif exit_rule == "atr3":
+            high, low = history.high, history.low
+            if not ((high < math.inf) & (low > 0)
+                    & (high >= history[["open", "close"]].max(axis=1))
+                    & (low <= history[["open", "close"]].min(axis=1))).all():
+                raise ValueError(f"{code}: invalid high/low")
+            prev = history.close.shift()
+            tr = pd.concat([high - low, (high - prev).abs(), (low - prev).abs()], axis=1)
+            atr = tr.max(axis=1).rolling(14).mean()
+        stock = history.loc[start:end]
         if stock.empty or not stock.index.isin(index.index).all():
             raise ValueError(f"{code}: missing bars or incomplete benchmark")
         if not any((code, d) in signals for d in index.index):
@@ -32,10 +47,19 @@ def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, c
         cash, units, mark = 1 / len(codes), 0.0, 0.0
         pending = False
         due = None
+        sell_next = False
+        stop = -math.inf
         for i, day in enumerate(index.index):
             if day in stock.index:
                 mark = stock.at[day, "close"]
+                if sell_next:
+                    cash = units * stock.at[day, "open"] * (1 - fee)
+                    units = 0.0
+                    sell_next = False
+                    result.at[day, "exits"] += 1
+                    result.at[day, "early_exits"] += 1
                 if pending:
+                    stop = -math.inf
                     units = cash / ((1 + fee) * stock.at[day, "open"])
                     cash = 0.0
                     due = i + horizon - 1
@@ -44,6 +68,11 @@ def simulate(frames, records, codes, benchmark, strategy, start, end, horizon, c
                     cash = units * mark * (1 - fee)
                     units = 0.0
                     result.at[day, "exits"] += 1
+                if units and exit_rule == "ma20":
+                    sell_next = mark < ma.at[day]
+                if units and exit_rule == "atr3" and pd.notna(atr.at[day]):
+                    stop = max(stop, mark - 3 * atr.at[day])
+                    sell_next = mark <= stop
             result.at[day, "nav"] += cash + units * mark
             result.at[day, "invested"] += units * mark
             pending = False

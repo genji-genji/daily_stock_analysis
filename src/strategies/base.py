@@ -157,10 +157,15 @@ class StrategyContext:
         df = self._daily_raw.get(code)
         if df is None or df.empty:
             return None
-        out = df.copy()
-        date_col = _find_date_column(out)
+        date_col = _find_date_column(df)
         if date_col is None:
             return None
+        dates = df[date_col]
+        if (pd.api.types.is_datetime64_ns_dtype(dates) and dates.dt.tz is None
+                and dates.is_monotonic_increasing and dates.is_unique):
+            stop = dates.searchsorted(pd.Timestamp(self.as_of), side="right")
+            return df.iloc[:stop].reset_index(drop=True) if stop else None
+        out = df.copy()
         out[date_col] = pd.to_datetime(out[date_col].astype(str), errors="coerce")
         out = out[out[date_col] <= pd.Timestamp(self.as_of)]
         out = out.dropna(subset=[date_col]).sort_values(date_col, kind="stable").drop_duplicates(date_col, keep="last")

@@ -23,6 +23,19 @@ class PortfolioTests(unittest.TestCase):
         return simulate(self.frames, self.records, ["a", "b"], "index", "test",
                         "2024-01-01", "2024-01-05", horizon, fee, roe)
 
+    def test_exit_next_open_after_suspension(self):
+        bars = pd.DataFrame({"date": pd.date_range("2023-12-10", "2024-01-05"),
+                             "open": 100., "close": 100., "high": 101., "low": 99.})
+        bars.loc[24, ["low", "close"]] = [89., 90.]
+        bars.loc[26, ["open", "low"]] = [80., 79.]
+        frames = {"a": bars.drop(index=25), "index": bars}
+        for rule in ("ma20", "atr3"):
+            curve = simulate(frames, self.records, ["a"], "index", "test",
+                             "2024-01-01", "2024-01-05", 10, 0, exit_rule=rule)
+            self.assertEqual(curve.early_exits.tolist(), [0, 0, 0, 0, 1])
+            self.assertAlmostEqual(curve.nav.iloc[-1], .8)
+            self.assertAlmostEqual(curve.nav.iloc[-2], .9)
+
     def test_cash_and_costs(self):
         curve = self.replay(20)
         self.assertAlmostEqual(curve.nav.iloc[-1], .5 + .5 * 11 / 10 * .999 / 1.001)
