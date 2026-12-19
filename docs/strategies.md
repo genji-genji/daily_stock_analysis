@@ -193,3 +193,16 @@ python scripts/test_strategies.py
 年报表必需列为 code、report_date、announce_date、roeAvg、netProfit。仅接受自然年末报告。公告当日仍用上一份可用年报。同报告期的更正从更正公告之后生效，较早年度的更正不会覆盖新年度。数据商只提供最终修订值时无法恢复版本历史。日线缺口可能来自停牌或数据缺失，需另行核对。
 
 年报模式默认使用 .annual.signals.jsonl。报告可加 --min-roe 0.15 测试已记录的年报 ROE 门槛，缺报排除。报告读取回填时保存的快照，更新财报文件后需另建日志重新回填。日期过滤 --since 仅限制信号起始日。技术信号样本不代表历史全市场。后复权股票和价格指数分红口径不同，超额包含口径差异。
+
+## 固定资金份额组合回放
+
+先按上节生成含年报的信号日志，再执行以下命令。输出文件需使用新名称。
+
+```powershell
+.venv/Scripts/python scripts/portfolio_replay.py --csv data/sample/bars.csv --store data/sample/bars.annual.signals.jsonl --codes sh600519,sz000333 --start 2023-01-01 --end 2025-12-31 --min-roe 0.25 --strategy ma_golden_cross --horizon 20 --cost-bps 15 --out data/sample/nav.csv
+.venv/Scripts/python scripts/test_portfolio_replay.py
+```
+
+每天输出相同初始资金下的技术策略 technical、增加年报 ROE 过滤后的 filtered 及指数 benchmark。每段从现金开始，各股等分初始资金，独立复投，不跨股调仓。未达门槛的资金保留现金，现金无利息。日志按代码和日期取第一条确定性信号，使用匹配的行情和日志版本。
+
+看涨方向包括均线策略的弱看涨状态。收盘后判断，次日开盘未成交则取消，持仓中不加仓。以买入日为第一个指数交易日，到期收盘卖出，缺失行情按上次收盘估值，卖出顺延。成本按买卖各半计入成交额。期末未卖出按收盘估值，无预扣卖出费。回撤相对初始和历史最高净值计算。基准从首日开盘持有至末日收盘。该模型允许零碎份额，未模拟涨跌停、最低佣金和流动性约束。缺失行情无法据此区分停牌与退市，需核对数据覆盖。
