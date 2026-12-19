@@ -592,3 +592,16 @@ def get_stock_history(
                 "message": f"获取历史行情失败: {str(e)}"
             }
         )
+
+
+@router.get("/{stock_code}/investment-evidence")
+def investment_evidence(stock_code: str):
+    """Return announced annual metrics and a trailing PE percentile on demand."""
+    if not re.fullmatch(r"(?:60[0135]|688|00[0123]|30[01])[0-9]{3}", stock_code):
+        raise HTTPException(status_code=422, detail="Expected a Shanghai or Shenzhen A-share code")
+    from src.services.investment_evidence import get_evidence
+
+    try:
+        return get_evidence(stock_code)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Financial evidence unavailable") from exc

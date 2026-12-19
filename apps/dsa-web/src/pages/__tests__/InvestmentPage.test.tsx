@@ -17,7 +17,11 @@ vi.mock('../../api/screening', () => ({screeningApi:{
   getHistory: async () => ({runs:[]}),
   screenRules: async () => ({candidateCount:1, candidates:[{code:'000001',name:'样本',reason:'测试'}]}),
 }}));
-vi.mock('../../api/stocks', () => ({stocksApi:{getHistory: async () => ({data: bars})}}));
+vi.mock('../../api/stocks', () => ({stocksApi:{
+  getEvidence: async () => ({code:'000001',source:'BaoStock',asOf:'2026-05-01',missing:[],
+    valuation:{date:'2026-04-30',pe:9,percentile:0,observations:250},
+    reports:[{reportDate:'2025-12-31',announceDate:'2026-03-01',roe:.13,netProfit:2e8,cashRatio:null}]}),
+  getHistory: async () => ({data: bars})}}));
 
 it('rejects short, duplicate and invalid series and sorts daily data', () => {
   expect(trendOf(bars.slice(1))).toBeNull();
@@ -34,6 +38,10 @@ it('keeps candidate research usable if risk data fails', async () => {
   fireEvent.click(screen.getByText('运行筛选'));
   fireEvent.click(await screen.findByText(/样本 · 000001/));
   await screen.findByText('均线多头排列');
+  expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('查询财报与估值'));
+  expect(await screen.findByText('0.0%')).toBeInTheDocument();
+  expect(screen.getByText(/经营现金流.*—/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('加入自选'));
   expect(localStorage.getItem('dsa.investment.watch.v1')).toContain('000001');
   fireEvent.click(screen.getByText('移出自选'));

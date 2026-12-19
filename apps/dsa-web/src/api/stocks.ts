@@ -34,7 +34,24 @@ export type StockHistoryResponse = {
   ohlcSynthesized?: boolean | null;
 };
 
+export type InvestmentEvidence = {
+  code: string;
+  asOf: string;
+  source: string;
+  missing: string[];
+  valuation: { date: string; pe: number | null; percentile: number | null; observations: number } | null;
+  reports: Array<{ reportDate: string; announceDate: string; roe: number | null;
+    netProfit: number | null; cashRatio: number | null }>;
+};
+
 export const stocksApi = {
+  async getEvidence(code: string): Promise<InvestmentEvidence> {
+    const response = await apiClient.get<Record<string, unknown>>(
+      '/api/v1/stocks/' + encodeURIComponent(code) + '/investment-evidence', { timeout: 45000 },
+    );
+    return toCamelCase<InvestmentEvidence>(response.data);
+  },
+
   async extractFromImage(file: File): Promise<ExtractFromImageResponse> {
     const formData = new FormData();
     formData.append('file', file);

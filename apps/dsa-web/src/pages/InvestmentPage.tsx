@@ -21,6 +21,7 @@ function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
 
 const snapshot = () => portfolioApi.getSnapshot({ includeRealtime: false });
 const risk = () => portfolioApi.getRisk({ includeRealtime: false });
+const evidence = (key: string) => stocksApi.getEvidence(key.split(':')[0]);
 const history = (key: string) => stocksApi.getHistory(key.split(':')[0], 120);
 async function candidates(key: string) {
   const [strategy, mode] = key.split(':');
@@ -89,6 +90,10 @@ export default function InvestmentPage() {
   const risks = useRead(risk, String(version));
   const pool = useRead(candidates, query);
   const chart = useRead(history, symbol ? symbol + ':' + version + ':' + lookup : '');
+  const [request, setRequest] = useState('');
+  const facts = useRead(evidence, request);
+  const data = facts?.value;
+  const val = data?.valuation;
   const signals = chart?.value && trendOf(chart.value.data);
   const strategy = query.split(':')[0];
   const portfolio = account?.value;
@@ -107,6 +112,7 @@ export default function InvestmentPage() {
   const failure = t('读取失败，请检查服务后刷新。','Unavailable. Check the service and refresh.');
   const pick = (code: string) => {
     setNotice(null);
+    setRequest('');
     retry(v => v+1);
     select(code.replace(/^(sh|sz|bj)/i, '').replace(/\.(sh|sz|bj)$/i, ''));
     document.getElementById('timing')?.scrollIntoView?.({block: 'nearest'});
@@ -206,6 +212,30 @@ export default function InvestmentPage() {
             <p>{t('距60日收盘高点','From 60-day high')} {formatSignedPct(signals.fromPeak)}</p>
             <p className={muted}>{t('按收盘价、20日线、60日线的相对顺序分类。请核对行情日期，趋势不代表未来收益。','Based on close, MA20 and MA60 ordering. Check the date. Trends do not predict returns.')}</p></>}
           </>}
+        {/^(?:60[0135]|688|00[0123]|30[01])[0-9]{3}$/.test(symbol) &&
+          <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <button className={btn} disabled={!!request && !facts}
+              onClick={() => setRequest(symbol + ':' + Date.now())}>
+              {request && !facts ? loading : t('查询财报与估值','Load annual data and valuation')}</button>
+            {facts?.failed && <p role="alert">{t('财务数据暂不可用，点击上方按钮重试。','Financial data unavailable. Retry above.')}</p>}
+            {data && data.code === symbol && <>
+              <p className={muted}>{data.source} · {t('查询日','Retrieved')} {data.asOf}</p>
+              {val ? <>
+                <p>PE TTM · {val.date} · {val.pe?.toFixed(2) ?? '—'}</p>
+                <p>{t('历史分位','Trailing percentile')} <strong>{val.percentile == null ? '—' : (val.percentile * 100).toFixed(1) + '%'}</strong>
+                  {' · '}{t('有效样本','Valid observations')} {val.observations}/252</p>
+                <p className={muted}>{t('仅比较本股此前252根日线中的正市盈率，少于200个或当日市盈率非正时不计算。','Uses positive PE from up to 252 prior bars. Needs 200 valid values and positive current PE.')}</p>
+              </> : <p>{t('缺少估值数据','Valuation unavailable')}</p>}
+              {data.reports.map(a => <div key={a.reportDate} className="rounded-xl border border-border p-3">
+                <p>{a.reportDate.slice(0,4)} · {t('年报公告','Annual disclosure')} {a.announceDate}</p>
+                <p>ROE {a.roe == null ? '—' : (a.roe * 100).toFixed(2) + '%'} · {t('净利润（亿元）','Profit (CNY 100m)')} {a.netProfit == null ? '—' : (a.netProfit/1e8).toFixed(2)}</p>
+                <p>{t('经营现金流 / 净利润','Operating cash flow / net profit')} {a.cashRatio?.toFixed(2) ?? '—'}</p>
+              </div>)}
+              {!data.reports.length && <p>{t('未找到此前三个年度的已公告年报','No prior annual reports available')}</p>}
+              {!!data.missing.length && <p>{t('部分查询失败','Partial response')} · {data.missing.join(', ')}</p>}
+              <p className={muted}>{t('仅展示查询日前公告的数据。缺失项显示为 —。金融企业与实业的现金流口径不同。','Reports announced before the query date only. Dashes mean unavailable. Cash ratios differ across sectors.')}</p>
+            </>}
+          </div>}
         {notes && /^[0-9]{6}$/.test(symbol) && <form key={symbol + (current ? '-edit' : '-new')}
           className="mt-5 grid gap-3 border-t border-border pt-4" onChange={() => setNotice(null)}
           onSubmit={e => {
