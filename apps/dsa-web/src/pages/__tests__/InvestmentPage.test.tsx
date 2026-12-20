@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { stocksApi } from '../../api/stocks';
+import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
 import { trendOf } from '../../utils/investment';
 
@@ -186,4 +187,23 @@ it('preserves unreadable journal data', async () => {
   expect(screen.getByText(/留档读取异常/)).toBeVisible();
   expect(localStorage.getItem('dsa.investment.decisions.v1')).toBe('[{}]');
   localStorage.clear();
+});
+
+it('explains an up candle below the previous close and resets the exercise', () => {
+  const history = {stockCode:'000001',period:'daily',data:[
+    {date:'2025-01-02',open:10,high:10,low:10,close:10},
+    {date:'2025-01-03',open:8,high:10,low:7,close:9},
+  ]};
+  const page = render(<CandleLesson history={history} />);
+  expect(screen.getByText(/阳线 · 实体 1 · 上影 1 · 下影 1/)).toBeVisible();
+  fireEvent.click(screen.getByText('看答案与算法'));
+  expect(screen.getByText(/更低.*-10.00%/)).toBeVisible();
+  fireEvent.click(screen.getByText('前一根'));
+  expect(screen.queryByText(/区间的位置/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText('后一根'));
+  expect(screen.queryByText(/更低.*-10.00%/)).not.toBeInTheDocument();
+  page.rerender(<CandleLesson history={{...history,ohlcSynthesized:true}} />);
+  expect(screen.getByText(/暂停形态讲解/)).toBeVisible();
+  page.rerender(<CandleLesson history={{...history,data:[{...history.data[1],high:7}]}} />);
+  expect(screen.getByText(/暂停形态讲解/)).toBeVisible();
 });

@@ -5,6 +5,7 @@ import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
+import CandleLesson from '../components/CandleLesson';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
@@ -303,6 +304,7 @@ export default function InvestmentPage() {
             <p className="tabular-nums">{t('收盘','Close')} {signals.close.toFixed(2)} · MA20 {signals.ma20.toFixed(2)} · MA60 {signals.ma60.toFixed(2)}</p>
             <p>{t('距60日收盘高点','From 60-day high')} {formatSignedPct(signals.fromPeak)}</p>
             <p className={muted}>{t('按收盘价、20日线、60日线的相对顺序分类。请核对行情日期，趋势不代表未来收益。','Based on close, MA20 and MA60 ordering. Check the date. Trends do not predict returns.')}</p></>}
+          {chart?.value && <CandleLesson key={chart.key} history={chart.value} />}
           </>}
         {/^(?:60[0135]|688|00[0123]|30[01])[0-9]{3}$/.test(symbol) &&
           <div className="mt-4 space-y-3 border-t border-border pt-4">

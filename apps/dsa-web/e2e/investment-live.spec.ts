@@ -157,3 +157,22 @@ test('decision review uses Shanghai recording day and reprices costs locally', a
   await expect(page.getByText(/净收益 9.80%/)).toBeVisible();
   expect(calls).toBe(2);
 });
+
+test('candle lesson on a mobile viewport', async ({page}) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.route('**/stocks/*/history?*',route => route.fulfill({json:{
+    stock_code:'000001',period:'daily',ohlc_synthesized:false,
+    data:Array.from({length:65},(_,i)=>({date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+      open:8,high:10,low:7,close:i===64?9:10})),
+  }}));
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  await page.getByPlaceholder('六位 A 股代码').fill('000001');
+  await page.getByRole('button',{name:'查看趋势'}).click();
+  await page.getByText('看答案与算法').click();
+  await expect(page.getByText(/更低.*-10.00%/)).toBeVisible();
+  await page.getByRole('button',{name:'前一根'}).click();
+  await expect(page.getByText('看答案与算法')).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
