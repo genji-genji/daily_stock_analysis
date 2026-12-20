@@ -4,6 +4,7 @@ import { portfolioApi } from '../api/portfolio';
 import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import DecisionJournal from '../components/DecisionJournal';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
@@ -353,6 +354,7 @@ export default function InvestmentPage() {
             }}>{t('删除记录','Delete note')}</button>}</div>
           {notice && <p role="status">{notice === 'saved' ? t('已保存','Saved') : notice === 'removed' ?
             t('已删除','Removed') : t('保存失败，请检查内容或浏览器存储。','Check your fields or browser storage.')}</p>}
+          {current && <a href="#journal" className="underline">{t('用已保存的记录留档','Archive saved note')}</a>}
         </form>}
       </section>
       <section className={card + ' md:col-span-2'}>
@@ -362,6 +364,9 @@ export default function InvestmentPage() {
         {ordered.map(n => <button key={n.code} onClick={() => pick(n.code, 'thesis-editor')} className={row + ' w-full text-left'}>
           <strong>{n.code}</strong><span className="min-w-0 flex-1 truncate">{n.reason}</span>
           <span>{n.due <= today && t('待复核 · ','Due · ')}{n.due}</span></button>)}
+      </section>
+      <section id="journal" className={card + ' scroll-mt-20 md:col-span-2'}>
+        <DecisionJournal note={current} history={chart?.value} onPick={pick} />
       </section>
     </div>
   </div>;

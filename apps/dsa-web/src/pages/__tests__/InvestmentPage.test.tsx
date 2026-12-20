@@ -150,3 +150,40 @@ it('requires verified, same-day benchmark data and excludes stale or ambiguous q
     history.mockRestore();
   }
 });
+
+it('keeps timestamped benchmark decisions separate from editable notes', async () => {
+  localStorage.clear();
+  const note = {code:'600519',reason:'原始逻辑',invalidation:'盈利变化',due:'2026-01-01'};
+  localStorage.setItem('dsa.investment.theses.v1', JSON.stringify([note]));
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({stockCode:note.code,period:'daily',data:bars});
+  try {
+    const first = render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    fireEvent.click(screen.getByText('原始逻辑'));
+    fireEvent.click(await screen.findByText('留档 · 跑赢沪深300'));
+    const [saved] = JSON.parse(localStorage.getItem('dsa.investment.decisions.v1')!);
+    expect(saved).toMatchObject({...note, view:'above', benchmark:'sh000300',close:60,date:bars[59].date});
+    expect(saved.recordedAt).toBeTruthy();
+    first.unmount();
+    localStorage.removeItem('dsa.investment.theses.v1');
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    fireEvent.click(screen.getByText(/600519 · 跑赢沪深300/));
+    expect(screen.getByText('原理由 · 原始逻辑')).toBeVisible();
+    vi.spyOn(window,'confirm').mockReturnValueOnce(true);
+    fireEvent.click(screen.getByText('删除留档'));
+    expect(localStorage.getItem('dsa.investment.decisions.v1')).toBe('[]');
+    await screen.findByText(/暂无历史/);
+  } finally {
+    history.mockRestore();
+    vi.restoreAllMocks();
+    localStorage.clear();
+  }
+});
+
+it('preserves unreadable journal data', async () => {
+  localStorage.setItem('dsa.investment.decisions.v1','[{}]');
+  render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+  await screen.findByText(/暂无历史/);
+  expect(screen.getByText(/留档读取异常/)).toBeVisible();
+  expect(localStorage.getItem('dsa.investment.decisions.v1')).toBe('[{}]');
+  localStorage.clear();
+});

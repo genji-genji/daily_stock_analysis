@@ -27,7 +27,10 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   await page.getByLabel('失效条件').fill('测试条件');
   await page.getByLabel('复核日期').fill('2020-01-01');
   await page.getByRole('button', {name:'保存记录'}).click();
-  await expect(page.getByText('已保存')).toBeVisible();
+  await expect(page.getByText('已保存', {exact:true})).toBeVisible();
+  await page.getByText('用已保存的记录留档').click();
+  await page.getByText('留档 · 跑赢沪深300').click();
+  await expect(page.getByText('研究判断留档 · 1')).toBeVisible();
   for (const width of [390, 320, 768]) {
     await page.setViewportSize({width, height: 844});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -35,12 +38,17 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   await page.setViewportSize({width:390, height:844});
   await page.reload();
   await expect(page.getByText(/到期复核/)).toBeVisible();
-  await page.getByText('本地自动测试记录').click();
+  await page.getByText('本地自动测试记录', {exact:true}).click();
   await expect(page.getByLabel('失效条件')).toHaveValue('测试条件');
   await expect(page.getByLabel('关注理由')).toBeInViewport();
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', {name:'删除记录'}).click();
   await expect(page.getByText('已删除')).toBeVisible();
+  await page.locator('#journal summary').click();
+  await expect(page.getByText('原失效条件 · 测试条件')).toBeVisible();
+  page.once('dialog', dialog => dialog.accept());
+  await page.getByText('删除留档').click();
+  await expect(page.getByText('研究判断留档 · 0')).toBeVisible();
 });
 
 test('controlled holdings keep account alerts separate and label fallback prices', async ({ page }) => {
