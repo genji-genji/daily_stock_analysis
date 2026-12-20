@@ -1,10 +1,11 @@
+import DecisionReview from './DecisionReview';
 import { useState } from 'react';
 import type { StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { trendOf } from '../utils/investment';
 
 type Note = { code: string; reason: string; invalidation: string; due: string };
-type Decision = Note & {
+export type Decision = Note & {
   recordedAt: string;
   benchmark: 'sh000300';
   view: 'above' | 'below';
@@ -80,6 +81,7 @@ export default function DecisionJournal({note,history,onPick}: {
         <p>{t('原理由','Original rationale')} · {d.reason}</p>
         <p>{t('原失效条件','Original invalidation')} · {d.invalidation}</p>
         <p>{t('原复核日期','Original review date')} · {d.due}</p>
+        <DecisionReview decision={d} />
         <button className={button} onClick={() => onPick(d.code)}>{t('查看当前走势','Current chart')}</button>
         <button className={button} onClick={() => {
           if (window.confirm(t('永久删除此条留档？','Delete this archived decision?')))

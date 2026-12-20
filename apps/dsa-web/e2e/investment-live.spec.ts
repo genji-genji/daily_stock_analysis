@@ -132,3 +132,28 @@ test('market context reads both canonical index histories with provider metadata
   await page.setViewportSize({width:320,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
+
+test('decision review uses Shanghai recording day and reprices costs locally', async ({page}) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.addInitScript(() => localStorage.setItem('dsa.investment.decisions.v1',JSON.stringify([{
+    code:'000001',recordedAt:'2025-01-01T17:00:00Z',date:'2024-12-30',close:1,reason:'样本',
+    invalidation:'样本',due:'2025-02-01',benchmark:'sh000300',view:'above',adjustment:'unknown',source:'test',
+  }])));
+  let calls = 0;
+  await page.route('**/stocks/*/history?*',route => {
+    calls++;
+    const index = route.request().url().includes('sh000300');
+    return route.fulfill({json:{stock_code:index?'sh000300':'000001',stock_name:index?'沪深300':'样本',
+      period:'daily',data:[2,3,6,7,8,9,10].map(n => ({
+        date:'2025-01-'+String(n).padStart(2,'0'),close:!index && n===10 ? 110 : 100,
+      }))}});
+  });
+  await page.goto(url.href);
+  await page.locator('#journal summary').click();
+  await page.getByText('复盘相对表现').click();
+  await expect(page.getByText(/起点 2025-01-03/)).toBeVisible();
+  await page.getByLabel('个股往返成本（基点）').fill('20');
+  await expect(page.getByText(/净收益 9.80%/)).toBeVisible();
+  expect(calls).toBe(2);
+});
