@@ -105,3 +105,20 @@ it('checks only the requested watchlist batch and isolates unavailable or old qu
     localStorage.clear();
   }
 });
+
+it('separates pre-market reviews from closing coverage when risk is offline', async () => {
+  localStorage.setItem('dsa.investment.theses.v1', JSON.stringify([
+    {code:'600519',reason:'样本',invalidation:'利润下降',due:'2020-01-01'},
+  ]));
+  render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+  await screen.findByText(/暂无历史/);
+  fireEvent.click(screen.getByText('盘前简报'));
+  expect(screen.getByText(/风险报告 · 不可用/)).toBeInTheDocument();
+  fireEvent.click(screen.getByText(/600519 · 利润下降/));
+  expect(screen.getByLabelText('失效条件')).toHaveValue('利润下降');
+  fireEvent.click(screen.getByText('盘后简报'));
+  expect(screen.queryByText(/600519 · 利润下降/)).not.toBeInTheDocument();
+  expect(screen.getByText(/当日有效报价记录 0\/0/)).toBeInTheDocument();
+  await screen.findByText('均线多头排列');
+  localStorage.clear();
+});

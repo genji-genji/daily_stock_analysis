@@ -75,6 +75,13 @@ test('controlled holdings keep account alerts separate and label fallback prices
   await expect(page.getByText(/丙 · 000001.*缺少报价/)).toBeVisible();
   await expect(page.getByText(/样本行业.*60%/)).toBeVisible();
   await expect(page.getByText('接近止损线')).toHaveCount(0);
+  await page.getByText('盘前简报').click();
+  const brief = page.getByRole('region', {name:'站内简报'});
+  await expect(brief.getByText(/000001 · 乙 · 触及止损线/)).toBeVisible();
+  await page.getByText('盘后简报').click();
+  await expect(brief.getByText(/部分报价缺失/)).toBeVisible();
+  await brief.getByText('查看完整风险与数据缺口').click();
+  await expect(page.locator('#desk-risk')).toBeInViewport();
   await page.getByRole('checkbox', {name:/尝试盘中/}).check();
   await expect(page.getByText('盘中 CNY 9')).toBeVisible();
   await expect(page.getByText('收盘 CNY 9')).toBeVisible();

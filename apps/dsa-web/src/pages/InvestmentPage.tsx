@@ -122,6 +122,10 @@ export default function InvestmentPage() {
     (r?.drawdown?.fxStale || portfolio?.fxStale) && t('汇率已过期', 'Stale FX'),
     (portfolio?.dataQuality === 'partial' || positions?.some(p => p.priceStale || p.priceAvailable === false)) && t('部分持仓估价不完整', 'Incomplete valuation'),
   ].filter(Boolean);
+  const [brief, setBrief] = useState<'pre' | 'post' | null>(null);
+  const issues = checks?.filter(p => p.warning);
+  const dated = checks?.filter(p => !p.missing && !p.priceStale && p.priceDate === today);
+  const unavailable = t('不可用','Unavailable');
   const loading = t('读取中…','Loading…');
   const failure = t('读取失败，请检查服务后刷新。','Unavailable. Check the service and refresh.');
   const [destination, setDestination] = useState('trend-result');
@@ -150,6 +154,48 @@ export default function InvestmentPage() {
       <button className={btn} onClick={() => {if (request) setRequest(symbol + ':' + Date.now()); refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
         {t('刷新数据','Refresh')}</button>
     </header>
+    <section className={card} aria-label={t('站内简报','Daily brief')}>
+      <div className="flex flex-wrap items-center gap-2">
+        {(['pre','post'] as const).map(mode =>
+          <button key={mode} className={btn + ' aria-pressed:bg-teal-500/15'} aria-pressed={brief === mode}
+            onClick={() => setBrief(brief === mode ? null : mode)}>
+            {mode === 'pre' ? t('盘前简报','Pre-market') : t('盘后简报','Post-market')}
+          </button>)}
+        <span className={muted}>{today} · {t('上海时间','Shanghai')}</span>
+      </div>
+      {brief && <div className="mt-3 space-y-2 text-sm">
+        <p className={muted}>{t('按当前页面快照汇总，未核实交易日和收盘状态，未含市场新闻及公告。',
+          'Current page snapshots only. Session and closing status unverified. News and disclosures excluded.')}</p>
+        {brief === 'pre' ? <>
+          <h3>{t('开盘前核对失效条件','Review invalidation conditions')}</h3>
+          {!notes ? unavailable : !due.length ? t('本地没有到期记录','No local reviews due') :
+            due.map(n => <button key={n.code} className="block text-left underline"
+              onClick={() => pick(n.code,'thesis-editor')}>{n.due} · {n.code} · {n.invalidation}</button>)}
+          <p>{t('筛选记录','Screen')} · {strategy} · {!pool ? loading : pool.failed ? unavailable :
+            !pool.value ? t('无记录','No run') : pool.value.date + ' · ' + pool.value.result.candidateCount + t(' 只候选',' candidates')}</p>
+          {pool?.value?.result.candidates.slice(0,3).map(c =>
+            <button key={c.code} className="mr-3 underline" onClick={() => pick(c.code)}>{c.code} {c.name}</button>)}
+          <a href="#desk-screen" className="underline">{t('核对筛选样本与排序','Check sample and ranking')}</a>
+        </> : <>
+          <h3>{t('收盘后核对估值与回撤','Review valuation and drawdown')}</h3>
+          {checks && portfolio && <>
+            <p>{t('当日有效报价记录','Non-stale prices dated today')} {dated?.length}/{checks.length}
+              {' · '}{t('浮动盈亏（持仓累计）','Unrealized P&L since entry')} {portfolio.currency} {portfolio.unrealizedPnl?.toLocaleString() ?? '—'}</p>
+            {checks.length !== dated?.length && <p>{t('部分报价缺失、滞后或日期不符，请先核对估值。',
+              'Check missing, stale or differently dated prices before reviewing valuation.')}</p>}
+          </>}
+          <p>{t('组合当前回撤','Portfolio drawdown')} · {r?.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p>
+          <a href="#timing" className="underline">{t('核对自选日线','Check watchlist closes')} ({watch.length})</a>
+        </>}
+        <p>{t('账户快照','Portfolio snapshot')} · {portfolio ? portfolio.asOf || '—' : account?.failed ? unavailable : loading}
+          {' · '}{t('风险报告','Risk report')} · {r ? r.asOf || '—' : risks?.failed ? unavailable : loading}</p>
+        {portfolio && r && portfolio.asOf !== r.asOf && <p>{t('报告日期不一致，请刷新','Report dates differ. Refresh data.')}</p>}
+        {flags.length > 0 && <p>{flags.join(' · ')}</p>}
+        {issues?.slice(0,3).map(p => <button key={p.id + ':' + p.symbol} className="block text-left underline"
+          onClick={() => pick(p.symbol)}>{p.symbol} · {p.account} · {p.warning} · {p.priceDate || '—'}</button>)}
+        <a className="block underline" href="#desk-risk">{t('查看完整风险与数据缺口','Review risks and data gaps')}</a>
+      </div>}
+    </section>
     <div className="grid gap-4 md:grid-cols-2">
       <section className={card}>
         <div className="flex justify-between"><h2>{t('持仓概览','Holdings')}</h2>
@@ -173,7 +219,7 @@ export default function InvestmentPage() {
           </div>)}</div>
         </> : <p className={muted}>{account?.failed ? failure : loading}</p>}
       </section>
-      <section className={card}>
+      <section id="desk-risk" className={card + ' scroll-mt-20'}>
         <div className="flex justify-between"><h2>{t('风险复核','Risk checks')}</h2>
           <Link className="underline" to="/alerts">{t('预警管理','Alerts')}</Link></div>
         {r ? <div className="my-4 grid grid-cols-2 gap-3">
@@ -200,7 +246,7 @@ export default function InvestmentPage() {
         {flags.map(flag => <p key={String(flag)} className="mt-2 rounded-lg bg-amber-500/10 p-2">{flag}</p>)}
         <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>
       </section>
-      <section className={card}>
+      <section id="desk-screen" className={card + ' scroll-mt-20'}>
         <div className="flex items-center justify-between"><h2>{t('候选股票','Candidates')}</h2>
           <Link className="underline" to="/screening">{t('完整筛选','Screening')}</Link></div>
         <div className="my-3 flex flex-wrap gap-2">
