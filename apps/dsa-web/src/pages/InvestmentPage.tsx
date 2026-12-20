@@ -19,8 +19,8 @@ function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
   return state?.key === key ? state : undefined;
 }
 
-const snapshot = () => portfolioApi.getSnapshot({ includeRealtime: false });
-const risk = () => portfolioApi.getRisk({ includeRealtime: false });
+const snapshot = (key: string) => portfolioApi.getSnapshot({ includeRealtime: key.startsWith("live:") });
+const risk = (key: string) => portfolioApi.getRisk({ includeRealtime: key.startsWith("live:") });
 const evidence = (key: string) => stocksApi.getEvidence(key.split(':')[0]);
 const history = (key: string) => stocksApi.getHistory(key.split(':')[0], 120);
 async function candidates(key: string) {
@@ -86,8 +86,10 @@ export default function InvestmentPage() {
     } catch { setNotice('error'); }
   };
   const [storageError, setStorageError] = useState(false);
-  const account = useRead(snapshot, String(version));
-  const risks = useRead(risk, String(version));
+  const [live, setLive] = useState(false);
+  const portfolioKey = (live ? 'live:' : 'close:') + version;
+  const account = useRead(snapshot, portfolioKey);
+  const risks = useRead(risk, portfolioKey);
   const pool = useRead(candidates, query);
   const chart = useRead(history, symbol ? symbol + ':' + version + ':' + lookup : '');
   const [request, setRequest] = useState('');
@@ -99,11 +101,22 @@ export default function InvestmentPage() {
   const portfolio = account?.value;
   const positions = portfolio?.accounts.flatMap(a => a.positions.map(p => ({...p, account: a.accountName, id: a.accountId})));
   const r = risks?.value;
+  const checks = positions?.map(p => {
+    const missing = p.priceAvailable === false || p.priceSource === 'missing' || !(p.lastPrice > 0);
+    const loss = r?.stopLoss?.items.find(item => item.accountId === p.id && item.symbol === p.symbol);
+    const warning = missing ? t('缺少报价','Missing price')
+      : p.priceStale ? t('报价滞后','Stale price')
+      : loss && (r?.asOf !== portfolio?.asOf || loss.lastPrice !== p.lastPrice)
+        ? t('风险与持仓快照不一致，请刷新','Snapshots differ, refresh')
+        : loss ? (loss.isTriggered ? t('触及止损线','Loss limit reached') : t('接近止损线','Near loss limit'))
+          + ' · ' + t('亏损','Loss') + ' ' + loss.lossPct + '%' : '';
+    return {...p, missing, warning};
+  });
   const flags = [
     r?.concentration?.alert && t('单股集中度超限', 'Stock weight limit'),
     r?.sectorConcentration?.alert && t('行业集中度超限', 'Sector weight limit'),
     r?.drawdown?.alert && t('组合回撤超限', 'Drawdown limit'),
-    r?.stopLoss?.nearAlert && t('接近止损线', 'Near loss limit'),
+    r?.stopLoss && r.stopLoss.nearCount > r.stopLoss.triggeredCount && t('接近止损线', 'Near loss limit'),
     !!r?.stopLoss?.triggeredCount && t('触及止损线', 'Loss limit reached'),
     (r?.drawdown?.fxStale || portfolio?.fxStale) && t('汇率已过期', 'Stale FX'),
     (portfolio?.dataQuality === 'partial' || positions?.some(p => p.priceStale || p.priceAvailable === false)) && t('部分持仓估价不完整', 'Incomplete valuation'),
@@ -140,14 +153,22 @@ export default function InvestmentPage() {
       <section className={card}>
         <div className="flex justify-between"><h2>{t('持仓概览','Holdings')}</h2>
           <Link className="underline" to="/portfolio">{t('管理账户','Accounts')}</Link></div>
+        <label className="mt-2 flex items-center gap-2">
+          <input type="checkbox" checked={live} onChange={e => setLive(e.target.checked)} />
+          {t('尝试盘中报价（持仓与风险）','Try live prices for holdings and risk')}
+        </label>
+        <p className={muted}>{t('按需查询，可能回退至历史收盘价。自选仅随持仓查价。','On demand with close fallback. Only held watchlist symbols are priced.')}</p>
         {portfolio ? <>
           <div className="my-3 text-2xl tabular-nums">{portfolio.currency} {portfolio.totalEquity?.toLocaleString()}</div>
           <p className={muted}>{portfolio.asOf} · {t('浮动盈亏','Unrealized')} {portfolio.unrealizedPnl?.toLocaleString()}</p>
           {!positions?.length && <p>{t('暂无持仓，可在账户中录入交易。','No positions. Record trades in Accounts.')}</p>}
-          <div className="max-h-56 overflow-auto">{positions?.map(p => <div key={p.id + ':' + p.symbol} className={row}>
+          <div className="max-h-56 overflow-auto">{checks?.map(p => <div key={p.id + ':' + p.symbol} className={row}>
             <button className="underline" onClick={() => pick(p.symbol)}>{p.symbol}</button>
             <span className={muted}>{p.account} · {p.priceDate || '—'}</span>
-            <span>{p.priceAvailable === false ? '—' : formatSignedPct(p.unrealizedPnlPct)} {p.priceStale && t('滞后','Stale')}</span>
+            <span>{p.missing ? t('缺少报价','Missing price') :
+              [p.priceSource === 'realtime_quote' ? t('盘中','Live') : p.priceSource === 'history_close' ?
+                t('收盘','Close') : t('来源未知','Unknown source'), p.currency, p.lastPrice].join(' ')}</span>
+            <span>{p.missing ? '—' : formatSignedPct(p.unrealizedPnlPct)} {p.priceStale && t('滞后','Stale')}</span>
           </div>)}</div>
         </> : <p className={muted}>{account?.failed ? failure : loading}</p>}
       </section>
@@ -158,6 +179,20 @@ export default function InvestmentPage() {
           <div>{t('当前回撤','Drawdown')}<p className="text-xl">{r.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p></div>
           <div>{t('最大个股权重','Top weight')}<p className="text-xl">{r.concentration?.topWeightPct != null ? r.concentration.topWeightPct + '%' : '—'}</p></div>
         </div> : <p>{risks?.failed ? failure : loading}</p>}
+        <div className="max-h-64 space-y-2 overflow-auto">
+          {checks?.filter(p => p.warning).map(p =>
+            <button key={p.id + ':' + p.symbol} onClick={() => pick(p.symbol)}
+              className="block w-full break-words rounded-lg bg-amber-500/10 p-2 text-left">
+              {p.account} · {p.symbol} {watch.includes(p.symbol) && t('自选','Watched')} · {p.warning}
+            </button>)}
+          {r?.concentration?.topPositions.filter(p => p.isAlert).map(p =>
+            <button className="block underline" key={p.symbol} onClick={() => pick(p.symbol)}>
+              {t('个股权重','Stock weight')} · {p.symbol} · {p.weightPct}%
+            </button>)}
+          {r?.sectorConcentration?.topSectors.filter(item => item.isAlert).map(item =>
+            <p key={item.sector}>{t('行业权重','Sector weight')} · {item.sector} · {item.weightPct}%</p>)}
+          {!!r?.sectorConcentration?.errors.length && <p>{t('行业数据不完整','Incomplete sector data')}</p>}
+        </div>
         {due.length > 0 && <p className="my-2 rounded-lg bg-amber-500/10 p-2">
           {t('到期复核','Reviews due')} · {due.map(n => <button key={n.code} className="mx-1 underline"
             onClick={() => pick(n.code, 'thesis-editor')}>{n.code}</button>)}</p>}

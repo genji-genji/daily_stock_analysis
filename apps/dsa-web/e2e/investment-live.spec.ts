@@ -42,3 +42,44 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   await page.getByRole('button', {name:'删除记录'}).click();
   await expect(page.getByText('已删除')).toBeVisible();
 });
+
+test('controlled holdings keep account alerts separate and label fallback prices', async ({ page }) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const seen = new Set<string>();
+  await page.route('**/api/v1/portfolio/**', async route => {
+    const request = new URL(route.request().url());
+    const live = request.searchParams.get('include_realtime');
+    const endpoint = request.pathname.split('/').pop();
+    seen.add(endpoint + ':' + live);
+    const symbol = '000001';
+    const body = endpoint === 'snapshot' ? {
+      accounts: ['甲','乙','丙'].map((account_name, account_id) => ({
+        account_name, account_id, positions: [{
+          symbol, last_price: account_id === 2 ? 0 : 9, price_available: account_id !== 2,
+          price_source: live === 'true' && account_id === 0 ? 'realtime_quote' : 'history_close',
+          currency: 'CNY', price_date: '2026-01-05',
+        }],
+      })),
+    } : {
+      stop_loss: {near_count:1, triggered_count:1, near_alert:true,
+        items:[{symbol, account_id:1, is_triggered:true, last_price:9, loss_pct:10}]},
+      concentration: {top_positions:[{symbol, weight_pct:45, is_alert:true}], alert:true},
+      sector_concentration: {top_sectors:[{sector:'样本行业', weight_pct:60, is_alert:true}], errors:[]},
+    };
+    await route.fulfill({json:{as_of:'2026-01-05', ...body}});
+  });
+  await page.goto(url.href);
+  await expect(page.getByText(/乙 · 000001.*触及止损线.*10%/)).toBeVisible();
+  await expect(page.getByText(/甲 · 000001.*触及/)).toHaveCount(0);
+  await expect(page.getByText(/丙 · 000001.*缺少报价/)).toBeVisible();
+  await expect(page.getByText(/样本行业.*60%/)).toBeVisible();
+  await expect(page.getByText('接近止损线')).toHaveCount(0);
+  await page.getByRole('checkbox', {name:/尝试盘中/}).check();
+  await expect(page.getByText('盘中 CNY 9')).toBeVisible();
+  await expect(page.getByText('收盘 CNY 9')).toBeVisible();
+  await expect(page.getByText(/乙 · 000001.*触及止损线/)).toBeVisible();
+  expect(seen).toEqual(new Set(['risk:false','snapshot:false','risk:true','snapshot:true']));
+  await page.getByText(/乙 · 000001.*触及止损线/).click();
+  await expect(page.getByRole('img', {name:'收盘价走势'})).toBeVisible({timeout:30000});
+});

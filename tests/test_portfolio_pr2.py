@@ -389,6 +389,20 @@ class PortfolioPr2TestCase(unittest.TestCase):
         self.assertEqual(result["failed_count"], 1)
         self.assertIn("portfolio_busy", result["errors"][0])
 
+    def test_stop_loss_excludes_missing_prices(self) -> None:
+        positions = [
+            {"last_price": 0}, {"last_price": 1, "price_available": False},
+            {"last_price": 1, "price_source": "missing"}, {"last_price": 85},
+        ]
+        result = PortfolioRiskService._build_stop_loss(
+            {"accounts": [{"account_id": 7, "positions": [
+                dict(item, avg_cost=100, symbol=str(i)) for i, item in enumerate(positions)
+            ]}]},
+            {"stop_loss_alert_pct": 10, "stop_loss_near_ratio": 0.8},
+        )
+        self.assertEqual(result["triggered_count"], 1)
+        self.assertEqual([item["symbol"] for item in result["items"]], ["3"])
+
     def test_risk_threshold_boundary(self) -> None:
         account = self.service.create_account(name="Main", broker="Demo", market="cn", base_currency="CNY")
         aid = account["id"]

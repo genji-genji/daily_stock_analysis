@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import date, timedelta
 from threading import Lock
@@ -563,7 +564,10 @@ class PortfolioRiskService:
             for pos in account.get("positions", []):
                 avg_cost = float(pos.get("avg_cost", 0.0) or 0.0)
                 last_price = float(pos.get("last_price", 0.0) or 0.0)
-                if avg_cost <= 0:
+                # A missing quote can carry a zero placeholder or a fallback cost.
+                if pos.get("price_available") is False or pos.get("price_source") == "missing":
+                    continue
+                if not (0 < avg_cost < math.inf and 0 < last_price < math.inf):
                     continue
                 loss_pct = max(0.0, (avg_cost - last_price) / avg_cost * 100.0)
                 if loss_pct < near_threshold:
