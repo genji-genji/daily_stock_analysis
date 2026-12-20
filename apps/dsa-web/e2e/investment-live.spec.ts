@@ -83,3 +83,23 @@ test('controlled holdings keep account alerts separate and label fallback prices
   await page.getByText(/乙 · 000001.*触及止损线/).click();
   await expect(page.getByRole('img', {name:'收盘价走势'})).toBeVisible({timeout:30000});
 });
+
+test('manual lookup and independent watchlist review survive a reload', async ({page}) => {
+  test.setTimeout(100000);
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.goto(url.href);
+  await page.getByPlaceholder('六位 A 股代码').fill('000001');
+  await page.getByRole('button', {name:'查看趋势'}).click();
+  await expect(page.getByRole('img', {name:'收盘价走势'})).toBeVisible({timeout:35000});
+  await page.getByRole('button', {name:'加入自选'}).click();
+  await page.reload();
+  await page.getByRole('button', {name:'检查自选日线'}).click();
+  const review = page.getByRole('button', {name:/000001.*收盘.*距60日高点/});
+  await expect(review).toBeVisible({timeout:35000});
+  await page.setViewportSize({width:320, height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await review.click();
+  await page.getByRole('button', {name:'移出自选'}).click();
+  await expect(page.getByRole('button', {name:'检查自选日线'})).toHaveCount(0);
+});

@@ -4,6 +4,7 @@ import { portfolioApi } from '../api/portfolio';
 import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
 import { formatSignedPct } from '../utils/portfolioFormat';
 
@@ -65,7 +66,7 @@ export default function InvestmentPage() {
   const [watch, setWatch] = useState<string[]>(() => {
     try {
       const data = JSON.parse(localStorage.getItem(watchKey) || '[]');
-      return Array.isArray(data) ? data.filter(c => typeof c === 'string' && /^\d{6}$/.test(c)) : [];
+      return Array.isArray(data) ? Array.from(new Set<string>(data.filter(c => typeof c === 'string' && /^\d{6}$/.test(c)))) : [];
     } catch { return []; }
   });
   const [notes, setNotes] = useState(readTheses);
@@ -157,7 +158,7 @@ export default function InvestmentPage() {
           <input type="checkbox" checked={live} onChange={e => setLive(e.target.checked)} />
           {t('尝试盘中报价（持仓与风险）','Try live prices for holdings and risk')}
         </label>
-        <p className={muted}>{t('按需查询，可能回退至历史收盘价。自选仅随持仓查价。','On demand with close fallback. Only held watchlist symbols are priced.')}</p>
+        <p className={muted}>{t('按需查询，可能回退至历史收盘价。独立自选请在下方检查日线。','On demand with close fallback. Check independent watchlist closes below.')}</p>
         {portfolio ? <>
           <div className="my-3 text-2xl tabular-nums">{portfolio.currency} {portfolio.totalEquity?.toLocaleString()}</div>
           <p className={muted}>{portfolio.asOf} · {t('浮动盈亏','Unrealized')} {portfolio.unrealizedPnl?.toLocaleString()}</p>
@@ -234,6 +235,7 @@ export default function InvestmentPage() {
         </form>
         <div className="flex flex-wrap gap-2">{watch.map(c => <button key={c} className={btn} onClick={() => pick(c)}>{c}</button>)}</div>
         <p className={muted}>{t('自选代码仅保存在此浏览器。','Watchlist codes stay in this browser.')}</p>
+        {watch.length > 0 && <WatchReview key={watch.join(',')} codes={watch} onPick={pick} />}
         {storageError && <p role="alert">{t('保存失败，刷新后可能丢失。','Could not save changes.')}</p>}
         {!symbol ? <p className="mt-5">{t('点击候选股或持仓，查看最近日线。','Choose a candidate or position to see daily prices.')}</p> :
           <><div id="trend-result" className={row + ' scroll-mt-20'}><strong>{symbol} {chart?.value?.stockName}</strong>

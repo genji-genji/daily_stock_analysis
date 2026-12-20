@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
+import { stocksApi } from '../../api/stocks';
 import InvestmentPage from '../InvestmentPage';
 import { trendOf } from '../../utils/investment';
 
@@ -24,6 +25,7 @@ vi.mock('../../api/stocks', () => ({stocksApi:{
   getHistory: async () => ({data: bars})}}));
 
 it('rejects short, duplicate and invalid series and sorts daily data', () => {
+  expect(trendOf([...bars.slice(1),{...bars[0],date:'2025-02-30'}])).toBeNull();
   expect(trendOf(bars.slice(1))).toBeNull();
   expect(trendOf([...bars.slice(1),bars[1]])).toBeNull();
   expect(trendOf([...bars.slice(1),{...bars[0],close:NaN}])).toBeNull();
@@ -75,4 +77,31 @@ it('keeps due notes across reloads and isolates symbols', async () => {
   fireEvent.click(screen.getByText('删除记录'));
   expect(screen.queryByText('现金流稳定')).not.toBeInTheDocument();
   vi.restoreAllMocks();
+});
+
+it('checks only the requested watchlist batch and isolates unavailable or old quotes', async () => {
+  const codes = ['000001','000002','000003','000004','000005','000006'];
+  localStorage.setItem('dsa.investment.watch.v1', JSON.stringify([...codes, codes[0]]));
+  const history = vi.spyOn(stocksApi, 'getHistory').mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({stockCode:'000002', period:'daily', data:[]});
+  try {
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    await screen.findByText(/暂无历史/);
+    expect(history).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('检查自选日线'));
+    await screen.findByText('已检查 5/5');
+    expect(history).toHaveBeenCalledTimes(5);
+    expect(screen.getByText(/查询失败/)).toBeInTheDocument();
+    expect(screen.getByText(/日线不足或异常/)).toBeInTheDocument();
+    expect(screen.getAllByText(/超过 3 个自然日/)).toHaveLength(3);
+    expect(screen.queryByText('均线多头排列')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('下一组'));
+    expect(screen.queryByText(/查询失败/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('检查自选日线'));
+    await screen.findByText('已检查 1/1');
+    expect(history).toHaveBeenLastCalledWith('000006', 120);
+  } finally {
+    history.mockRestore();
+    localStorage.clear();
+  }
 });
