@@ -166,6 +166,7 @@ class StockService:
                 "stock_name": stock_name,
                 "period": period,
                 "data": data,
+                "data_source": source,
                 "price_adjustment": price_adjustment,
                 "ohlc_synthesized": ohlc_synthesized,
             }

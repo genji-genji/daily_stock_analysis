@@ -110,3 +110,17 @@ test('manual lookup and independent watchlist review survive a reload', async ({
   await page.getByRole('button', {name:'移出自选'}).click();
   await expect(page.getByRole('button', {name:'检查自选日线'})).toHaveCount(0);
 });
+
+test('market context reads both canonical index histories with provider metadata', async ({page}) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.goto(url.href);
+  const market = page.getByRole('region', {name:'市场环境'});
+  await market.getByText('检查市场环境').click();
+  await expect(market.getByText(/MA20.*MA60/)).toHaveCount(2, {timeout:25000});
+  await expect(market.getByText(/来源未披露/)).toHaveCount(0);
+  await expect(market.getByText(/沪深300 · sh000300/)).toBeVisible();
+  await expect(market.getByText(/创业板指 · sz399006/)).toBeVisible();
+  await page.setViewportSize({width:320,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});

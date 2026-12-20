@@ -4,6 +4,7 @@ import { portfolioApi } from '../api/portfolio';
 import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
 import { formatSignedPct } from '../utils/portfolioFormat';
@@ -163,6 +164,7 @@ export default function InvestmentPage() {
           </button>)}
         <span className={muted}>{today} · {t('上海时间','Shanghai')}</span>
       </div>
+      <MarketContext today={today} />
       {brief && <div className="mt-3 space-y-2 text-sm">
         <p className={muted}>{t('按当前页面快照汇总，未核实交易日和收盘状态，未含市场新闻及公告。',
           'Current page snapshots only. Session and closing status unverified. News and disclosures excluded.')}</p>

@@ -71,6 +71,7 @@ class TestStockHistoryMetadata(unittest.TestCase):
 
         self.assertEqual(resp.status_code, 200)
         payload = resp.json()
+        self.assertEqual(payload["data_source"], stub_manager._source_name)
         self.assertIs(payload["ohlc_synthesized"], True)
         self.assertEqual(payload["price_adjustment"], "forward")
         self.assertEqual(payload["data"][0]["open"], 0.0)

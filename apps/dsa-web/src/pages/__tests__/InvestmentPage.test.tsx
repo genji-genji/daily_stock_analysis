@@ -122,3 +122,31 @@ it('separates pre-market reviews from closing coverage when risk is offline', as
   await screen.findByText('均线多头排列');
   localStorage.clear();
 });
+
+it('requires verified, same-day benchmark data and excludes stale or ambiguous quotes', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date());
+  const sample = (stockCode:string, stockName:string, offset = 0) => ({
+    stockCode, stockName, period:'daily', data:bars.map((bar,i) => ({
+      ...bar, date:new Date(Date.parse(today) - (59-i+offset)*86400000).toISOString().slice(0,10),
+    })),
+  });
+  const csi = sample('sh000300','沪深300');
+  const history = vi.spyOn(stocksApi,'getHistory')
+    .mockResolvedValueOnce(csi).mockResolvedValueOnce(sample('sz399006','创业板指'))
+    .mockResolvedValueOnce(csi).mockResolvedValueOnce(sample('sz399006','创业板指',1))
+    .mockResolvedValueOnce(sample('sh000300','错误名称')).mockResolvedValueOnce(sample('sz399006','创业板指',5));
+  try {
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    const check = () => fireEvent.click(screen.getByText('检查市场环境'));
+    expect(history).not.toHaveBeenCalled();
+    check();
+    await screen.findByText(/双指数均线均呈多头排列/);
+    check();
+    await screen.findByText(/指数日期不同/);
+    check();
+    await screen.findByText(/覆盖不足.*0\/2/);
+    expect(screen.getByText('日期异常或过期')).toBeInTheDocument();
+  } finally {
+    history.mockRestore();
+  }
+});
