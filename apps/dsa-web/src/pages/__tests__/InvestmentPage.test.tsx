@@ -41,6 +41,7 @@ it('keeps candidate research usable if risk data fails', async () => {
   expect(screen.queryByText('0.0%')).not.toBeInTheDocument();
   fireEvent.click(screen.getByText('查询财报与估值'));
   expect(await screen.findByText('0.0%')).toBeInTheDocument();
+  expect(screen.getByText(/估值与日线日期不同/)).toBeInTheDocument();
   expect(screen.getByText(/经营现金流.*—/)).toBeInTheDocument();
   fireEvent.click(screen.getByText('加入自选'));
   expect(localStorage.getItem('dsa.investment.watch.v1')).toContain('000001');

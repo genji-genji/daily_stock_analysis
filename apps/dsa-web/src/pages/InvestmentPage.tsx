@@ -35,7 +35,7 @@ async function candidates(key: string) {
   return {result: run.result, date: run.createdAt};
 }
 
-const card = 'min-w-0 rounded-2xl border border-border bg-card p-5 shadow-sm';
+const card = 'min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-border bg-card p-3 sm:p-5 shadow-sm';
 const row = 'flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-3 last:border-0';
 const btn = 'rounded-lg border border-border px-3 py-2 text-sm hover:bg-surface disabled:opacity-50';
 const muted = 'text-sm text-secondary-text';
@@ -110,12 +110,18 @@ export default function InvestmentPage() {
   ].filter(Boolean);
   const loading = t('读取中…','Loading…');
   const failure = t('读取失败，请检查服务后刷新。','Unavailable. Check the service and refresh.');
-  const pick = (code: string) => {
+  const [destination, setDestination] = useState('trend-result');
+  useEffect(() => {
+    if (!lookup) return;
+    const target = document.getElementById(destination) ?? document.getElementById('trend-result');
+    target?.scrollIntoView?.({block: 'start'});
+  }, [destination, lookup]);
+  const pick = (code: string, section = 'trend-result') => {
+    setDestination(section);
     setNotice(null);
     setRequest('');
     retry(v => v+1);
     select(code.replace(/^(sh|sz|bj)/i, '').replace(/\.(sh|sz|bj)$/i, ''));
-    document.getElementById('timing')?.scrollIntoView?.({block: 'nearest'});
   };
   const toggle = () => {
     const next = watch.includes(symbol) ? watch.filter(c => c !== symbol) : [...watch, symbol];
@@ -127,7 +133,7 @@ export default function InvestmentPage() {
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-semibold">{t('投资研究中心','Investment desk')}</h1>
         <p className={muted}>{t('A 股 · 波段与中长线','A shares · Swing and long-term research')}</p></div>
-      <button className={btn} onClick={() => {refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
+      <button className={btn} onClick={() => {if (request) setRequest(symbol + ':' + Date.now()); refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
         {t('刷新数据','Refresh')}</button>
     </header>
     <div className="grid gap-4 md:grid-cols-2">
@@ -154,7 +160,7 @@ export default function InvestmentPage() {
         </div> : <p>{risks?.failed ? failure : loading}</p>}
         {due.length > 0 && <p className="my-2 rounded-lg bg-amber-500/10 p-2">
           {t('到期复核','Reviews due')} · {due.map(n => <button key={n.code} className="mx-1 underline"
-            onClick={() => pick(n.code)}>{n.code}</button>)}</p>}
+            onClick={() => pick(n.code, 'thesis-editor')}>{n.code}</button>)}</p>}
         {flags.map(flag => <p key={String(flag)} className="mt-2 rounded-lg bg-amber-500/10 p-2">{flag}</p>)}
         <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>
       </section>
@@ -195,7 +201,7 @@ export default function InvestmentPage() {
         <p className={muted}>{t('自选代码仅保存在此浏览器。','Watchlist codes stay in this browser.')}</p>
         {storageError && <p role="alert">{t('保存失败，刷新后可能丢失。','Could not save changes.')}</p>}
         {!symbol ? <p className="mt-5">{t('点击候选股或持仓，查看最近日线。','Choose a candidate or position to see daily prices.')}</p> :
-          <><div className={row}><strong>{symbol} {chart?.value?.stockName}</strong>
+          <><div id="trend-result" className={row + ' scroll-mt-20'}><strong>{symbol} {chart?.value?.stockName}</strong>
           {/^\d{6}$/.test(symbol) && <button className={btn} onClick={toggle}>{watch.includes(symbol) ?
             t('移出自选','Remove') : t('加入自选','Watch')}</button>}</div>
           {!chart ? loading : chart.failed ? failure : !signals ? t('需要至少60根有效且日期唯一的日线。','Need at least 60 distinct daily closes.') :
@@ -221,6 +227,8 @@ export default function InvestmentPage() {
             {data && data.code === symbol && <>
               <p className={muted}>{data.source} · {t('查询日','Retrieved')} {data.asOf}</p>
               {val ? <>
+                {signals && signals.date !== val.date && <p role="alert" className="rounded-lg bg-amber-500/10 p-2">
+                  {t('估值与日线日期不同，请分别核对。','Valuation and price dates differ. Check both dates.')}</p>}
                 <p>PE TTM · {val.date} · {val.pe?.toFixed(2) ?? '—'}</p>
                 <p>{t('历史分位','Trailing percentile')} <strong>{val.percentile == null ? '—' : (val.percentile * 100).toFixed(1) + '%'}</strong>
                   {' · '}{t('有效样本','Valid observations')} {val.observations}/252</p>
@@ -236,8 +244,8 @@ export default function InvestmentPage() {
               <p className={muted}>{t('仅展示查询日前公告的数据。缺失项显示为 —。金融企业与实业的现金流口径不同。','Reports announced before the query date only. Dashes mean unavailable. Cash ratios differ across sectors.')}</p>
             </>}
           </div>}
-        {notes && /^[0-9]{6}$/.test(symbol) && <form key={symbol + (current ? '-edit' : '-new')}
-          className="mt-5 grid gap-3 border-t border-border pt-4" onChange={() => setNotice(null)}
+        {notes && /^[0-9]{6}$/.test(symbol) && <form id="thesis-editor" key={symbol + (current ? '-edit' : '-new')}
+          className="mt-5 grid scroll-mt-20 grid-cols-1 gap-3 border-t border-border pt-4" onChange={() => setNotice(null)}
           onSubmit={e => {
             e.preventDefault();
             const data = new FormData(e.currentTarget);
@@ -253,7 +261,7 @@ export default function InvestmentPage() {
           <label>{t('失效条件','Invalidation criteria')}<textarea name="invalidation" required maxLength={1000}
             defaultValue={current?.invalidation} className="block w-full rounded-lg border border-border bg-transparent p-2"/></label>
           <label>{t('复核日期','Review date')} <input type="date" required name="due" defaultValue={current?.due}
-            className={btn + ' bg-transparent'}/></label>
+            className={btn + ' max-w-full min-w-0 bg-transparent'}/></label>
           <div className="flex flex-wrap gap-2"><button className={btn}>{t('保存记录','Save note')}</button>
             {current && <button type="button" className={btn} onClick={() => {
               if (window.confirm(t('删除这只股票的复核记录？','Delete this review note?'))) saveNote();
@@ -266,7 +274,7 @@ export default function InvestmentPage() {
         <h2>{t('复核日历','Review calendar')} · {today}</h2>
         {!notes ? <p role="alert">{t('无法读取本地记录，已停止写入。','Cannot read notes. Writes disabled.')}</p> :
           !ordered.length && <p className={muted}>{t('选择股票后记录关注理由和失效条件，到期在风险复核中提示。','Select a stock to add a note. Due reviews appear in Risk checks.')}</p>}
-        {ordered.map(n => <button key={n.code} onClick={() => pick(n.code)} className={row + ' w-full text-left'}>
+        {ordered.map(n => <button key={n.code} onClick={() => pick(n.code, 'thesis-editor')} className={row + ' w-full text-left'}>
           <strong>{n.code}</strong><span className="min-w-0 flex-1 truncate">{n.reason}</span>
           <span>{n.due <= today && t('待复核 · ','Due · ')}{n.due}</span></button>)}
       </section>
