@@ -207,3 +207,27 @@ it('explains an up candle below the previous close and resets the exercise', () 
   page.rerender(<CandleLesson history={{...history,data:[{...history.data[1],high:7}]}} />);
   expect(screen.getByText(/暂停形态讲解/)).toBeVisible();
 });
+
+it('uses only bars through the selected date for volume and MA20 direction', () => {
+  const data = bars.slice(0,22).map((b,i) => ({
+    ...b,open:8,low:7,high:21,close:i===0 ? 20 : i===20 ? 10 : 8,
+    volume:i===21 ? 100000 : i===20 ? 200 : 100,
+  }));
+  render(<CandleLesson history={{stockCode:'000001',period:'daily',data}} />);
+  fireEvent.click(screen.getByText('前一根'));
+  expect(screen.getByText(/200 ÷ 100 ≈ 2.00×/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'上升'}));
+  expect(screen.getByText(/再看移出的价格.*MA20 下降/)).toBeVisible();
+  expect(screen.getByText(/MA20 ≈ 8.1.*收盘高于均线/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button',{name:'下降'}));
+  expect(screen.getByText(/答对了.*-0.5/)).toBeVisible();
+  fireEvent.click(screen.getByText('后一根'));
+  expect(screen.queryByText(/答对了/)).not.toBeInTheDocument();
+});
+
+it('does not skip missing volume or present short histories as moving averages', () => {
+  const data = bars.slice(0,20).map((b,i) => ({...b,volume:i===16 ? null : 10}));
+  render(<CandleLesson history={{stockCode:'000001',period:'daily',data}} />);
+  expect(screen.getByText(/缺少连续 6 根有效成交量/)).toBeVisible();
+  expect(screen.getByText(/需要连续 21 根/)).toBeVisible();
+});

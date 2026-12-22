@@ -1,3 +1,4 @@
+import CandlePractice from './CandlePractice';
 import { useState } from 'react';
 import type { StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
@@ -70,6 +71,7 @@ export default function CandleLesson({history}:{history:StockHistoryResponse}) {
         {t('阴阳看开盘价，跨日变化看前一根收盘价，方向可以不同。这里按返回序列算，除权日可能与行情软件涨跌幅不同。',
           'Candle color compares with open. The change compares with the previous close. Corporate actions can affect this comparison.')}</p>}
     </>}
+    <CandlePractice key={bar.date} bars={series.slice(0,series.length-bars.length+index+1)} />
     <p className="text-xs text-secondary-text">{history.dataSource || t('来源未披露','Unknown provider')} · {t('盘中日线可能变化，单根形态不能预测次日方向。','Intraday bars can change. One candle cannot predict tomorrow.')}</p>
   </section>;
 }

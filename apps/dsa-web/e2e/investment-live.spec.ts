@@ -169,7 +169,7 @@ test('candle lesson on a mobile viewport', async ({page}) => {
   await page.route('**/stocks/*/history?*',route => route.fulfill({json:{
     stock_code:'000001',period:'daily',ohlc_synthesized:false,
     data:Array.from({length:65},(_,i)=>({date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
-      open:8,high:10,low:7,close:i===64?9:10})),
+      open:8,high:10,low:7,close:i===64?9:10,volume:i===64?200:100})),
   }}));
   await page.setViewportSize({width:320,height:844});
   await page.goto(url.href);
@@ -177,7 +177,13 @@ test('candle lesson on a mobile viewport', async ({page}) => {
   await page.getByRole('button',{name:'查看趋势'}).click();
   await page.getByText('看答案与算法').click();
   await expect(page.getByText(/更低.*-10.00%/)).toBeVisible();
+  await expect(page.getByText(/200 ÷ 100 ≈ 2.00×/)).toBeVisible();
+  await page.getByRole('button',{name:'下降',exact:true}).click();
+  await expect(page.getByText(/答对了.*MA20 下降/)).toBeVisible();
   await page.getByRole('button',{name:'前一根'}).click();
+  await expect(page.getByText(/答对了/)).toHaveCount(0);
+  await page.getByRole('button',{name:'不变',exact:true}).click();
+  await expect(page.getByText(/答对了.*MA20 不变/)).toBeVisible();
   await expect(page.getByText('看答案与算法')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
