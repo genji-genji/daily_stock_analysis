@@ -5,6 +5,7 @@ import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
+import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
@@ -125,6 +126,7 @@ export default function InvestmentPage() {
     (r?.drawdown?.fxStale || portfolio?.fxStale) && t('汇率已过期', 'Stale FX'),
     (portfolio?.dataQuality === 'partial' || positions?.some(p => p.priceStale || p.priceAvailable === false)) && t('部分持仓估价不完整', 'Incomplete valuation'),
   ].filter(Boolean);
+  const [practice,setPractice] = useState(false);
   const [brief, setBrief] = useState<'pre' | 'post' | null>(null);
   const issues = checks?.filter(p => p.warning);
   const dated = checks?.filter(p => !p.missing && !p.priceStale && p.priceDate === today);
@@ -154,9 +156,13 @@ export default function InvestmentPage() {
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-semibold">{t('投资研究中心','Investment desk')}</h1>
         <p className={muted}>{t('A 股 · 波段与中长线','A shares · Swing and long-term research')}</p></div>
-      <button className={btn} onClick={() => {if (request) setRequest(symbol + ':' + Date.now()); refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
-        {t('刷新数据','Refresh')}</button>
+      <button className={btn} onClick={() => setPractice(!practice)}>
+        {practice ? t('返回研究页','Back to desk') : t('历史行情练习','Historical practice')}</button>
+      {!practice && <button className={btn} onClick={() => {if (request) setRequest(symbol + ':' + Date.now()); refresh(v => v+1); setQuery(strategy + ':history:' + Date.now());}}>
+        {t('刷新数据','Refresh')}</button>}
     </header>
+    {practice && <HistoryPractice initialCode={symbol} />}
+    <div hidden={practice} className="space-y-5">
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>
@@ -370,6 +376,7 @@ export default function InvestmentPage() {
       <section id="journal" className={card + ' scroll-mt-20 md:col-span-2'}>
         <DecisionJournal note={current} history={chart?.value} onPick={pick} />
       </section>
+    </div>
     </div>
   </div>;
 }

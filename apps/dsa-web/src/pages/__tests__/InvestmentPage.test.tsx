@@ -231,3 +231,43 @@ it('does not skip missing volume or present short histories as moving averages',
   expect(screen.getByText(/缺少连续 6 根有效成交量/)).toBeVisible();
   expect(screen.getByText(/需要连续 21 根/)).toBeVisible();
 });
+
+it('withholds later closes and the live desk until the historical answer', async () => {
+  const data = Array.from({length:120},(_,i) => ({
+    date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+    open:10,high:10,low:10,close:10,
+  }));
+  data[79].close = 25;
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({
+    stockCode:'000001',period:'daily',data:[...data].reverse(),
+  });
+  try {
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
+    expect(screen.queryByRole('heading',{name:'持仓概览'})).toBeNull();
+    fireEvent.change(screen.getByLabelText('练习代码'),{target:{value:'000001'}});
+    fireEvent.click(screen.getByText('开始练习'));
+    await screen.findByText(/观察截至 2025-03-01/);
+    expect(screen.queryByText(/2025-03-21/)).toBeNull();
+    expect(screen.getByText(/收盘 10 · MA20 10.00 · MA60 10.00/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'更高'}));
+    expect(screen.getByText(/2025-03-21.*150.00%.*判断相符/)).toBeVisible();
+    expect(screen.getByRole('button',{name:'更低'})).toBeDisabled();
+    fireEvent.click(screen.getByText('返回研究页'));
+    expect(screen.getByRole('heading',{name:'持仓概览'})).toBeVisible();
+  } finally { history.mockRestore(); }
+});
+
+it('rejects a duplicate date in the hidden practice window', async () => {
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({
+    stockCode:'000001',period:'daily',data:[...bars,...bars],
+  });
+  try {
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
+    fireEvent.change(screen.getByLabelText('练习代码'),{target:{value:'000001'}});
+    fireEvent.click(screen.getByText('开始练习'));
+    await screen.findByText(/需要至少 120 根/);
+    expect(screen.queryByRole('button',{name:'更高'})).toBeNull();
+  } finally { history.mockRestore(); }
+});

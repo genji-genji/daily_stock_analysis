@@ -187,3 +187,31 @@ test('candle lesson on a mobile viewport', async ({page}) => {
   await expect(page.getByText('看答案与算法')).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });
+
+test('historical exercise hides later dates and advances without fetching again', async ({page}) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  let calls = 0;
+  await page.route('**/stocks/*/history?*',route => {
+    calls++;
+    return route.fulfill({json:{stock_code:'000001',period:'daily',
+      data:Array.from({length:180},(_,i)=>({date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+        open:8,high:10,low:7,close:i===79?9:10,volume:100}))}});
+  });
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  await page.getByRole('button',{name:'历史行情练习'}).click();
+  await page.getByLabel('练习代码').fill('000001');
+  await page.getByText('开始练习').click();
+  await expect(page.getByText(/观察截至 2025-03-01/)).toBeVisible();
+  await expect(page.getByText(/2025-03-21/)).toHaveCount(0);
+  await page.getByRole('button',{name:'更低',exact:true}).click();
+  await expect(page.getByText(/2025-03-21.*判断相符/)).toBeVisible();
+  await page.getByText('前进 60 根再练').click();
+  await expect(page.getByText(/观察截至 2025-04-30/)).toBeVisible();
+  await expect(page.getByText(/判断相符/)).toHaveCount(0);
+  expect(calls).toBe(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.getByText('返回研究页').click();
+  await expect(page.getByText('持仓概览')).toBeVisible();
+});
