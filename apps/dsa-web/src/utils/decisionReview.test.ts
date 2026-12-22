@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reviewReturns } from './decisionReview';
+import { reviewReturns, summarizeDecisions } from './decisionReview';
 
 const data = Array.from({length:252}, (_,i) => ({
   date:new Date(Date.UTC(2024,0,i+1)).toISOString().slice(0,10),
@@ -28,4 +28,26 @@ it('rejects truncated, ambiguous and duplicate series', () => {
   expect(() => reviewReturns({...stock,data:data.slice(1)},index,...args)).toThrow();
   expect(() => reviewReturns(stock,{...index,stockName:'错误'},...args)).toThrow();
   expect(() => reviewReturns({...stock,data:[...data,data[2]]},index,...args)).toThrow();
+});
+
+it('counts the earliest view per shared start, separating ties, gaps and unavailable stocks', () => {
+  const decision = {code:'000001',recordedAt:'2024-01-01T08:00:00Z',view:'above' as const};
+  const report = summarizeDecisions([
+    {...decision,view:'below',recordedAt:'2024-01-01T09:00:00Z'},decision,
+    {...decision,code:'000002'}, {...decision,code:'000003'},
+  ],new Map([[stock.stockCode,stock],['000002',{...stock,stockCode:'000002',data:data.filter((_,i)=>i!==3)}]]),
+  index,'2025-01-01',0);
+  expect(report).toMatchObject({duplicate:1,unavailable:1});
+  expect(report.totals[0]).toMatchObject({ready:1,matched:1,gap:1});
+  expect(report.totals[1]).toMatchObject({ready:1,matched:0,ties:1});
+});
+
+it('deduplicates different dates that share the next tradable close', () => {
+  const entries = ['2024-01-01','2024-01-02'].map(day => ({
+    code:stock.stockCode,recordedAt:day+'T00:00:00Z',view:'below' as const,
+  }));
+  const report = summarizeDecisions(entries,new Map([[stock.stockCode,{...stock,data:data.filter((_,i)=>i!==1)}]]),
+    index,'2024-01-05',20);
+  expect(report.duplicate).toBe(1);
+  expect(report.totals.every(row => row.pending===1 && !row.ready)).toBe(true);
 });

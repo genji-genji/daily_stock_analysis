@@ -44,3 +44,36 @@ export function reviewReturns(stock: StockHistoryResponse, index: StockHistoryRe
   });
   return {start:dates[0], through:calendar[calendar.length-1], rows};
 }
+
+type Entry = {code:string; recordedAt:string; view:'above'|'below'};
+const shanghai = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'});
+
+export function summarizeDecisions(entries:Entry[], stocks:Map<string,StockHistoryResponse>,
+  index:StockHistoryResponse, today:string, cost:number) {
+  const totals = horizons.map(days => ({days,ready:0,matched:0,ties:0,sum:0,pending:0,gap:0}));
+  const seen = new Set<string>();
+  let duplicate = 0;
+  let unavailable = 0;
+  let through = '';
+  for (const entry of [...entries].sort((a,b) => Date.parse(a.recordedAt)-Date.parse(b.recordedAt))) {
+    const stock = stocks.get(entry.code);
+    if (!stock) { unavailable++; continue; }
+    try {
+      const day = shanghai.format(new Date(entry.recordedAt));
+      const result = reviewReturns(stock,index,entry.code,day,today,cost);
+      through = result.through;
+      const key = entry.code + ':' + (result.start || day);
+      if (seen.has(key)) { duplicate++; continue; }
+      seen.add(key);
+      result.rows.forEach((row,i) => {
+        const total = totals[i];
+        if (row.status !== 'ready') { total[row.status]++; return; }
+        total.ready++;
+        total.sum += row.excess;
+        if (Math.abs(row.excess) < 1e-9) total.ties++;
+        else if ((row.excess > 0) === (entry.view === 'above')) total.matched++;
+      });
+    } catch { unavailable++; }
+  }
+  return {totals, duplicate, unavailable, through};
+}

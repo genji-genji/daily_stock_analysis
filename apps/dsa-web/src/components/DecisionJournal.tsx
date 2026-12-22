@@ -1,3 +1,4 @@
+import DecisionSummary from './DecisionSummary';
 import DecisionReview from './DecisionReview';
 import { useState } from 'react';
 import type { StockHistoryResponse } from '../api/stocks';
@@ -74,6 +75,7 @@ export default function DecisionJournal({note,history,onPick}: {
         </div>
       </div>}
     {error && <p role="alert">{t('留档写入失败，请检查浏览器存储','Journal write failed. Check browser storage.')}</p>}
+    {!!rows?.length && <DecisionSummary key={rows.map(d => d.recordedAt).join()} entries={rows} />}
     <div className="max-h-96 overflow-auto">{rows?.map(d =>
       <details key={d.recordedAt} className="border-t border-border py-3">
         <summary className="cursor-pointer">{new Date(d.recordedAt).toLocaleString('sv-SE',{timeZone:zone})} · {d.code} · {label(d.view)}</summary>

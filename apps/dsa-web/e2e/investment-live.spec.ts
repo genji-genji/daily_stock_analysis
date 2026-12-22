@@ -156,6 +156,11 @@ test('decision review uses Shanghai recording day and reprices costs locally', a
   await page.getByLabel('个股往返成本（基点）').fill('20');
   await expect(page.getByText(/净收益 9.80%/)).toBeVisible();
   expect(calls).toBe(2);
+  await page.getByText('汇总留档表现').click();
+  await expect(page.getByText('方向相符 1/1 (100.0%)')).toBeVisible();
+  await page.getByLabel('汇总往返成本（基点）').fill('20');
+  await expect(page.getByText('平均超额 9.80 个百分点')).toBeVisible();
+  expect(calls).toBe(4);
 });
 
 test('candle lesson on a mobile viewport', async ({page}) => {
