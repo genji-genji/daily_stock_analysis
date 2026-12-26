@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import RiskReviewPanel from './RiskReviewPanel';
+import { startReview, type RiskReview } from '../utils/riskReview';
 import {
   checkPortfolio, comparePortfolio, readSnapshot, type Portfolio, type Series,
 } from '../utils/portfolioScenarios';
@@ -112,10 +114,14 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
   </div>;
 }
 
-export default function PortfolioScenarios() {
+const blank = ['', '', '', '', '', '', '', '', '', '', '5', '0'];
+
+export default function PortfolioScenarios({review, onReview, today}: {
+  review?: RiskReview; onReview: (review?: RiskReview) => void; today: string;
+}) {
   const { language } = useUiLanguage();
   const t: Translate = (zh, en) => language === 'en' ? en : zh;
-  const [fields, setFields] = useState(['', '', '', '', '', '', '', '', '', '', '5', '0']);
+  const [fields, setFields] = useState(blank);
   const [report, setReport] = useState<{r: Report; p: Portfolio}>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -126,13 +132,15 @@ export default function PortfolioScenarios() {
   }
   async function load(file: File) {
     setBusy(true);
+    onReview(undefined);
+    edit(blank);
     try {
       const p = readSnapshot(await file.text());
+      onReview(startReview(p));
       edit([...p.codes, ...p.values.map(String), String(p.cash), String(p.limit), '', '', '5', '0']);
     } catch {
-      setReport(undefined);
-      setError(t('文件不匹配，请检查两只基金、一只股票、现金和亏损参考线。',
-        'Check the two funds, one stock, cash and loss limit in your snapshot.'));
+      setError(t('文件不匹配，请检查持仓、现金、总额、日期和风险参数。',
+        'Check positions, cash, total, date and risk parameters in your snapshot.'));
     } finally { setBusy(false); }
   }
   async function run() {
@@ -176,18 +184,25 @@ export default function PortfolioScenarios() {
     </label>;
   }
   return <details id="scenarios" className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-3 text-sm [overflow-wrap:anywhere]">
-    <summary className="cursor-pointer font-semibold">{t('持仓压力测试 · 持有、减仓或等反弹','Portfolio stress test · Hold, trim or wait')}</summary>
+    <summary className="cursor-pointer font-semibold">{t('持仓压力测试 · 持有、减仓或等反弹','Portfolio stress test · Hold, trim or wait')}
+      {' · '}{t('本机风险复核','Local risk check')}</summary>
     <p>{t('请核对输入市值，快照不会自动更新。模拟损益不代表账户实际盈亏。行情截至上海时间今天之前的最后一个交易日。只查询公开代码与品种，文件和金额留在当前页面。刷新后清空。',
       'Check values as snapshots do not update. Simulated P/L uses the last trading day before today in Shanghai. Only codes and asset types are queried. Refresh clears inputs.')}</p>
+    <label className="block">{t('读入本机快照（可选 JSON）','Local snapshot (optional JSON)')}
+      <input type="file" disabled={busy} accept=".json" className="mt-1 block max-w-full" onChange={e => {
+        const file = e.target.files?.[0];
+        e.target.value = '';
+        if (file) void load(file);
+      }}/>
+    </label>
+    {review && <>
+      <RiskReviewPanel review={review} onChange={onReview} today={today}/>
+      <button type="button" disabled={busy} className={button} onClick={() => {onReview(undefined); edit(blank);}}>
+        {t('清空本页快照和模拟输入','Clear local snapshot and scenario inputs')}</button>
+      <h3 className="font-semibold">{t('独立历史模拟 · 使用下方试算金额与参考线','Separate historical simulation · Inputs and limit below')}</h3>
+    </>}
     <form onSubmit={e => { e.preventDefault(); void run(); }}>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
-        <label className="block">{t('读入本机快照（可选 JSON）','Local snapshot (optional JSON)')}
-          <input type="file" accept=".json" className="mt-1 block max-w-full" onChange={e => {
-            const file = e.target.files?.[0];
-            e.target.value = '';
-            if (file) void load(file);
-          }}/>
-        </label>
         {[t('基金一','Fund A'),t('基金二','Fund B'),t('沪深股票','A-share')].map((name, i) =>
           <div key={i} className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             {field(i, name + t('代码',' code'))}{field(i + 3, name + t('市值',' value'))}

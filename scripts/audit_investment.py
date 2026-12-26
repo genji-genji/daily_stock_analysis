@@ -55,7 +55,7 @@ def regression():
         ).returncode == 0
     checks["web"] = subprocess.run([
         "node", "node_modules/vitest/vitest.mjs", "run", "src/utils/decisionReview.test.ts",
-        "src/utils/portfolioScenarios.test.ts",
+        "src/utils/portfolioScenarios.test.ts", "src/utils/riskReview.test.ts",
         "src/pages/__tests__/InvestmentPage.test.tsx", "src/components/layout/__tests__/SidebarNav.test.tsx",
     ], cwd=web).returncode == 0
     return checks

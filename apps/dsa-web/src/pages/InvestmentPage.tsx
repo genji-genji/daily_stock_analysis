@@ -7,6 +7,8 @@ import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
 import ReviewQuality from '../components/ReviewQuality';
 import PortfolioScenarios from '../components/PortfolioScenarios';
+import { RiskReadout } from '../components/RiskReviewPanel';
+import type { RiskReview } from '../utils/riskReview';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
 import NoticeReview from '../components/NoticeReview';
@@ -67,6 +69,7 @@ export default function InvestmentPage() {
   const { language } = useUiLanguage();
   const t = (zh: string, en: string) => language === 'en' ? en : zh;
   const [version, refresh] = useState(1);
+  const [review, setReview] = useState<RiskReview>();
   const [query, setQuery] = useState('quality_value:history:1');
   const [symbol, select] = useState('');
   const [lookup, retry] = useState(0);
@@ -167,7 +170,7 @@ export default function InvestmentPage() {
     {practice && <HistoryPractice initialCode={symbol} />}
     <div hidden={practice} className="space-y-5">
     <ReviewQuality />
-    <PortfolioScenarios />
+    <PortfolioScenarios today={today} review={review} onReview={setReview} />
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>
@@ -179,6 +182,14 @@ export default function InvestmentPage() {
       </div>
       <MarketContext today={today} />
       {brief && <div className="mt-3 space-y-2 text-sm">
+        {review && <div className="rounded-xl border border-border p-3">
+          <RiskReadout review={review} today={today}/>
+          <button className="underline" onClick={() => {
+            const panel = document.querySelector<HTMLDetailsElement>('#scenarios');
+            if (panel) panel.open = true;
+            document.getElementById('risk-review')?.scrollIntoView();
+          }}>{t('检查本机快照与出入金','Review local snapshot and cash flows')}</button>
+        </div>}
         <p className={muted}>{t('按当前页面快照汇总，未核实交易日和收盘状态，未含市场新闻及公告。',
           'Current page snapshots only. Session and closing status unverified. News and disclosures excluded.')}</p>
         {brief === 'pre' ? <>

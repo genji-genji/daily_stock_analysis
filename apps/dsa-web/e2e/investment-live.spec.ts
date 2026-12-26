@@ -48,6 +48,65 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await expect(panel.getByLabel('基金一代码')).toHaveValue('');
 });
 
+test('local risk review excludes external flows and keeps simulations separate', async ({page}) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.goto(url.href);
+  const panel = page.locator('#scenarios');
+  const risk = page.locator('#risk-review');
+  const brief = page.getByRole('region', {name:'站内简报'});
+  const queries: string[] = [];
+  page.on('request', request => {
+    if (request.url().includes('scenario-prices') || request.method() !== 'GET') queries.push(request.method());
+  });
+  await panel.locator('summary').first().click();
+  const file = panel.locator('input[type=file]');
+  const data = {positions:[
+    {type:'fund', code:'000011', value:375}, {type:'fund', code:'000012', value:175},
+    {type:'stock', code:'600001', value:100},
+  ], cash:150, total_savings:800, monthly_essential_expenses:50, illustrative_reserve_months:4,
+  additional_investment_loss_tolerance:60, stress_horizon_months:1, illustrative_warning_levels:[25]};
+  const upload = (total: number) => file.setInputFiles({
+    name:'example.json', mimeType:'application/json',
+    buffer:Buffer.from(JSON.stringify({...data, total_savings:total})),
+  });
+  await upload(800);
+  await expect(risk.getByText(/现金可覆盖 3.0.*储备缺口 ¥50/)).toBeVisible();
+  await risk.locator('summary').click();
+  await expect(risk.getByText(/起始估值日未知/)).toBeVisible();
+  await risk.getByLabel('原始快照估值日').fill('2024-01-31');
+  await risk.getByLabel('复核估值日').fill('2024-02-29');
+  await risk.getByLabel(/复核总资产/).fill('840');
+  await risk.getByLabel(/实际流入/).fill('100');
+  await expect(risk.getByText(/剩余风险预算待核实/)).toBeVisible();
+  await risk.getByLabel(/实际流出/).fill('15');
+  await expect(risk.getByText(/已触及提醒档位 ¥25/)).toBeVisible();
+  await panel.getByLabel('基金一市值').fill('600');
+  await panel.getByLabel('亏损参考线（元）').fill('400');
+  await expect(risk.getByText(/剩余风险预算 ¥15/)).toBeVisible();
+  await expect(risk.getByText(/原周期已结束/)).toBeVisible();
+  await page.setViewportSize({width:320,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await panel.locator('summary').first().click();
+  for (const label of ['盘前简报','盘后简报']) {
+    await brief.getByText(label, {exact:true}).click();
+    await expect(brief.getByText(/剩余风险预算 ¥15/)).toBeVisible();
+  }
+  await brief.getByText('检查本机快照与出入金').click();
+  await expect(risk).toBeInViewport();
+  await risk.getByLabel(/实际流出/).fill('0');
+  await expect(brief.getByText(/已触及参考线/)).toBeVisible();
+  await upload(700);
+  await expect(panel.getByRole('alert')).toBeVisible();
+  await expect(risk).toHaveCount(0);
+  await expect(brief.getByText(/剩余风险预算/)).toHaveCount(0);
+  await upload(800);
+  await panel.getByText('清空本页快照和模拟输入').click();
+  await expect(panel.getByLabel('基金一代码')).toHaveValue('');
+  await expect(risk).toHaveCount(0);
+  expect(queries).toEqual([]);
+});
+
 test('mobile candidate to disclosures, local note and due review', async ({ page }) => {
   test.setTimeout(120000);
   const url = new URL('/investment', origin);

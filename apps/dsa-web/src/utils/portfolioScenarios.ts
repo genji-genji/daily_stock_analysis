@@ -24,16 +24,41 @@ export function checkPortfolio(p: Portfolio) {
     throw new Error('Invalid portfolio');
 }
 
-export function readSnapshot(raw: string): Portfolio {
+export interface Snapshot extends Portfolio {
+  date: string;
+  months: number | null;
+  expenses: number | null;
+  reserve: number | null;
+  alerts: number[];
+}
+
+export function readSnapshot(raw: string): Snapshot {
   const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
   const positions = data.positions;
   if (!Array.isArray(positions) || positions.length !== 3 ||
-      (data.currency && data.currency !== 'CNY') ||
+      (data.currency != null && data.currency !== 'CNY') ||
       positions.some((row, i) => row.type !== (i === 2 ? 'stock' : 'fund')))
     throw new Error('Unexpected positions or currency');
-  const result = { codes: positions.map(r => r.code), values: positions.map(r => r.value),
-    cash: data.cash, limit: data.additional_investment_loss_tolerance };
+  const result: Snapshot = { codes: positions.map(r => r.code), values: positions.map(r => r.value),
+    cash: data.cash, limit: data.additional_investment_loss_tolerance,
+    date: data.valuation_date ?? '', months: data.stress_horizon_months ?? null,
+    expenses: data.monthly_essential_expenses ?? null, reserve: data.illustrative_reserve_months ?? null,
+    alerts: data.illustrative_warning_levels ?? [],
+  };
   checkPortfolio(result);
+  const currencyValues = [...result.values, result.cash, result.limit];
+  if (data.total_savings != null) currencyValues.push(data.total_savings);
+  if (currencyValues.some(v => !Number.isSafeInteger(Math.round(v * 100)) || Math.round(v * 100) / 100 !== v))
+    throw new Error('Expected amounts in whole cents');
+  const total = result.values.reduce((sum, value) => sum + Math.round(value * 100), Math.round(result.cash * 100));
+  if (!Number.isSafeInteger(total) ||
+      (data.total_savings != null && Math.round(data.total_savings * 100) !== total) ||
+      (result.date !== '' && (typeof result.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(result.date) ||
+        !Number.isFinite(Date.parse(result.date)) || new Date(result.date).toISOString().slice(0,10) !== result.date)) ||
+      (result.months !== null && (!Number.isInteger(result.months) || result.months < 1 || result.months > 1200)) ||
+      [result.expenses, result.reserve].some(x => x !== null && (!Number.isFinite(x) || x < 0)) ||
+      !Array.isArray(result.alerts) || result.alerts.some(x => !Number.isFinite(x) || x <= 0))
+    throw new Error('Inconsistent snapshot');
   return result;
 }
 
