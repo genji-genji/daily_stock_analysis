@@ -606,3 +606,16 @@ def investment_evidence(stock_code: str):
         return get_evidence(stock_code)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Financial evidence unavailable") from exc
+
+
+@router.get("/{stock_code}/investment-notices")
+def investment_notices(stock_code: str):
+    """Read recent public notices for one Shanghai or Shenzhen A-share."""
+    if not re.fullmatch(r"(?:60[0135]|688|00[0123]|30[01])[0-9]{3}", stock_code):
+        raise HTTPException(status_code=422, detail="Expected a Shanghai or Shenzhen A-share code")
+    from src.services.investment_notices import get_notices
+
+    try:
+        return get_notices(stock_code)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Disclosure feed unavailable") from exc

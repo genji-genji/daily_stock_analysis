@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { stocksApi } from '../../api/stocks';
+import NoticeReview from '../../components/NoticeReview';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
 import { trendOf } from '../../utils/investment';
@@ -20,6 +21,7 @@ vi.mock('../../api/screening', () => ({screeningApi:{
   screenRules: async () => ({candidateCount:1, candidates:[{code:'000001',name:'样本',reason:'测试'}]}),
 }}));
 vi.mock('../../api/stocks', () => ({stocksApi:{
+  getNotices: vi.fn(),
   getEvidence: async () => ({code:'000001',source:'BaoStock',asOf:'2026-05-01',missing:[],
     valuation:{date:'2026-04-30',pe:9,percentile:0,observations:250},
     reports:[{reportDate:'2025-12-31',announceDate:'2026-03-01',roe:.13,netProfit:2e8,cashRatio:null}]}),
@@ -315,4 +317,26 @@ it('keeps malformed practice records intact', () => {
   expect(screen.getByText(/练习本不可读/)).toBeVisible();
   expect(localStorage.getItem('dsa.investment.practice.v1')).toBe('[{}]');
   localStorage.clear();
+});
+
+it('loads notices on demand and distinguishes failure from an empty result', async () => {
+  const api = vi.mocked(stocksApi.getNotices);
+  const page = {code:'000001',asOf:'2026-01-01',more:false,partial:false,items:[]};
+  api.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(page)
+    .mockResolvedValueOnce({...page,items:[
+      {date:page.asOf,title:'年度报告',keywords:[],url:'https://data.eastmoney.com/a'},
+      {date:page.asOf,title:'解除质押公告',keywords:['质押'],url:'https://data.eastmoney.com/b'},
+    ]});
+  render(<NoticeReview code="000001" />);
+  expect(api).not.toHaveBeenCalled();
+  const query = () => fireEvent.click(screen.getByText('复核近期公告'));
+  query();
+  await screen.findByText(/公告查询失败/);
+  query();
+  await screen.findByText('来源未返回公告。');
+  query();
+  await screen.findByText(/年度报告/);
+  fireEvent.click(screen.getByLabelText(/只看标题关键词/));
+  expect(screen.queryByText(/年度报告/)).toBeNull();
+  expect(screen.getByText(/解除质押公告/)).toBeVisible();
 });

@@ -225,3 +225,18 @@ test('historical exercise hides later dates and advances without fetching again'
   await expect(page.getByText('练习本 · 1 · 错题 0')).toBeVisible();
   expect(calls).toBe(1);
 });
+
+test('public notice review opens verified source links from a selected stock', async ({page}) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.goto(url.href);
+  await page.getByPlaceholder('六位 A 股代码').fill('000001');
+  await page.getByRole('button',{name:'查看趋势'}).click();
+  await page.getByText('复核近期公告').click();
+  const link = page.locator('a[href^="https://data.eastmoney.com/notices/detail/000001/"]').first();
+  await expect(link).toBeVisible({timeout:20000});
+  await expect(link).toHaveAttribute('rel','noopener noreferrer');
+  await page.getByPlaceholder('六位 A 股代码').fill('600519');
+  await page.getByRole('button',{name:'查看趋势'}).click();
+  await expect(link).toHaveCount(0);
+});

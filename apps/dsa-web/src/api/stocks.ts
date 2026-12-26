@@ -45,7 +45,19 @@ export type InvestmentEvidence = {
     netProfit: number | null; cashRatio: number | null }>;
 };
 
+export type NoticePage = {
+  code:string; asOf:string; partial:boolean; more:boolean;
+  items:Array<{date:string; title:string; keywords:string[]; url:string}>;
+};
+
 export const stocksApi = {
+  async getNotices(code:string): Promise<NoticePage> {
+    const response = await apiClient.get<Record<string,unknown>>(
+      '/api/v1/stocks/' + encodeURIComponent(code) + '/investment-notices', {timeout:18000},
+    );
+    return toCamelCase<NoticePage>(response.data);
+  },
+
   async getEvidence(code: string): Promise<InvestmentEvidence> {
     const response = await apiClient.get<Record<string, unknown>>(
       '/api/v1/stocks/' + encodeURIComponent(code) + '/investment-evidence', { timeout: 45000 },

@@ -7,6 +7,7 @@ import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
+import NoticeReview from '../components/NoticeReview';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
@@ -314,6 +315,7 @@ export default function InvestmentPage() {
           </>}
         {/^(?:60[0135]|688|00[0123]|30[01])[0-9]{3}$/.test(symbol) &&
           <div className="mt-4 space-y-3 border-t border-border pt-4">
+            <NoticeReview key={symbol} code={symbol} />
             <button className={btn} disabled={!!request && !facts}
               onClick={() => setRequest(symbol + ':' + Date.now())}>
               {request && !facts ? loading : t('查询财报与估值','Load annual data and valuation')}</button>
