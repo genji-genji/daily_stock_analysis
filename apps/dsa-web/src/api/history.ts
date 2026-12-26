@@ -28,8 +28,11 @@ export interface GetHistoryListOptions {
 export type ReviewAudit = {
   checkedAt:string; start:string; status:'passed'|'review'|'failed'; invalidIds:number[];
   services:Record<string,boolean>; tests:Record<string,boolean>;
-  rows:Array<{date:string; id:number|null; count:number; verified:boolean; readable:boolean; backfilled:boolean}>;
-  trend:{scored:number; hits:number; baseline:number; mixed:number; flat:number; missing:number};
+  interrupted?:boolean;
+  exclusions?:Array<{id:number; date:string|null; reason:'future'|'early'|'outside'|'empty'|'invalid'; match:string|null}>;
+  rows:Array<{date:string; id:number|null; count:number; verified:boolean; readable:boolean; backfilled:boolean;
+    versions?:Array<{id:number; generatedAt:string; verified:boolean; readable:boolean; backfilled:boolean}>}>;
+  trend:{scored:number; hits:number; baseline:number; mixed:number; flat:number; missing:number}|null;
 };
 
 export const historyApi = {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { historyApi, type ReviewAudit } from '../api/history';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { ReportMarkdownBody } from './report/ReportMarkdownBody';
@@ -8,14 +8,21 @@ export default function ReviewQuality() {
   const t = (zh:string,en:string) => language==='en' ? en : zh;
   const [report,setReport] = useState<ReviewAudit>();
   const [content,setContent] = useState('');
+  const [selected,setSelected] = useState<number>();
   const [checked,setChecked] = useState(0);
   const [busy,setBusy] = useState(false);
   const [failed,setFailed] = useState(false);
   const [open,setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    const tick = window.setInterval(() => setChecked(Date.now()), 60000);
+    return () => window.clearInterval(tick);
+  }, [open]);
   async function load(id?:number) {
     setBusy(true);
     setFailed(false);
     setContent('');
+    setSelected(id);
     try {
       if (id) setContent(await historyApi.getMarkdown(id));
       else {
@@ -28,6 +35,15 @@ export default function ReviewQuality() {
   }
   const trend = report?.trend;
   const stale = report && checked-Date.parse(report.checkedAt)>3*3600000;
+  const reasons = {
+    outside:t('不属于已收盘交易日','Outside completed sessions'),
+    early:t('生成时间早于收盘','Generated before the close'),
+    future:t('报告日期在未来','Future date'),
+    empty:t('正文为空','Empty report'),
+    invalid:t('日期或记录格式异常','Invalid date or record'),
+  };
+  const duplicates = report?.rows.filter(r => r.count > 1 && r.versions?.length) ?? [];
+  const excluded = report?.exclusions?.find(x => x.id === selected);
   return <section className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-3 text-sm [overflow-wrap:anywhere]">
     <button aria-expanded={open} className="font-semibold" onClick={() => {
       if (!open && !busy) void load();
@@ -36,17 +52,21 @@ export default function ReviewQuality() {
     {open && <>
       {busy && <p>{t('正在读取…','Loading…')}</p>}
       {failed && <p role="alert">{t('无法读取，请检查本机评测任务或历史服务。','Check the local audit or history service.')}</p>}
-      {report && trend && <>
-        <p>{report.start} — {report.checkedAt.replace('T',' ')} · {stale ? t('评测已超过三小时','Over three hours old') :
+      {report && <>
+        <p>{report.start} — {report.checkedAt.replace('T',' ')} · {
           report.status==='failed' ? t('检查失败','Failed') : report.status==='review' ? t('有待复核项','Review needed') :
-            t('功能检查通过','Functional checks passed')}</p>
+            t('功能检查通过','Functional checks passed')}{stale && t(' · 评测已超过三小时',' · Over three hours old')}</p>
+        {[report.services,report.tests].map((checks,i)=><p key={i}>{i?t('回归测试组','Test suites'):t('本机服务','Services')} ·
+          {Object.keys(checks).length ? Object.entries(checks).map(([k,v])=>k+(v?' ✓':' ✗')).join(' · ') : t('未测','Untested')}</p>)}
+        {report.interrupted && <p role="alert">{t('本次交易日或复盘核对中断，覆盖率与历史表现暂不可用。请检查本机评测日志。',
+          'Review audit interrupted. Coverage and historical results unavailable. Check local logs.')}</p>}
+      </>}
+      {report && trend && <>
         <p>{t('交易日覆盖','Sessions covered')} {report.rows.filter(r=>r.id).length}/{report.rows.length} ·
           {t('补录','Backfilled')} {report.rows.filter(r=>r.backfilled).length} ·
           {t('日期或正文异常','Date or content issues')} {report.invalidIds.length}</p>
         <p>{t('四指数收盘价一致','Four closes verified')} {report.rows.filter(r=>r.verified).length}/{report.rows.length} ·
           {t('正文可读','Readable')} {report.rows.filter(r=>r.readable).length}/{report.rows.length}</p>
-        {[report.services,report.tests].map((checks,i)=><p key={i}>{i?t('回归测试组','Test suites'):t('本机服务','Services')} ·
-          {Object.keys(checks).length ? Object.entries(checks).map(([k,v])=>k+(v?' ✓':' ✗')).join(' · ') : t('未测','Untested')}</p>)}
         <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
           {report.rows.map(r=><button key={r.date} className="rounded-lg border border-border p-2 text-left"
             disabled={!r.id || busy} onClick={()=>r.id && load(r.id)}>
@@ -54,7 +74,29 @@ export default function ReviewQuality() {
             {r.count>1 && ' ×'+r.count}{(!r.verified || !r.readable) && t(' · 待查',' · Check')}
           </button>)}
         </div>
-        {content && <div className="max-h-96 overflow-auto"><ReportMarkdownBody content={content}/></div>}
+        {(!!report.exclusions?.length || !!duplicates.length) &&
+          <div className="space-y-2 rounded-xl border border-border p-3">
+            <h3 className="font-medium">{t('复核记录 · 每日只计一次','Review records · Count each session once')}</h3>
+            {report.exclusions?.map(item => <div key={item.id}>
+              <button className="text-left underline" disabled={busy || item.reason === 'empty'} onClick={() => load(item.id)}>
+                #{item.id} · {item.date ?? '—'} · {reasons[item.reason]} · {t('已排除','Excluded')}</button>
+              {item.match && <p>{t('四个指数点位与以下收盘日一致','Four index closes match')} {item.match}。
+                {t('仅供排查，不能将正文或判断追溯到该日。','Price matches cannot backdate commentary or forecasts.')}</p>}
+            </div>)}
+            {duplicates.map(r => <div key={r.date}>
+              <p>{r.date} · {t('同日多份，按生成时间核对','Multiple reports · Check generation times')}</p>
+              {r.versions?.map(v => <button key={v.id} disabled={busy} className="block py-1 text-left underline"
+                onClick={() => load(v.id)}>
+                #{v.id} · {v.generatedAt.slice(0,19).replace('T',' ')} · {v.backfilled?t('补录','Backfill'):t('原文','Original')}
+                {' · '}{v.verified?t('点位一致','Prices match'):t('点位待查','Check prices')}
+                {' · '}{v.readable?t('可读','Readable'):t('正文待查','Check text')}
+              </button>)}
+            </div>)}
+          </div>}
+        {content && <div>
+          <p className="font-semibold">#{selected} {excluded && t(' · 已排除，未计入交易日覆盖',' · Excluded from session coverage')}</p>
+          <div className="max-h-96 overflow-auto"><ReportMarkdownBody content={content}/></div>
+        </div>}
         <h3>{t('均线规则回放 · 预测能力待验证','MA rule replay · Educational only')}</h3>
         <p>{t('五日方向相符','Five-session matches')} {trend.hits}/{trend.scored} ·
           {t('同样本始终看涨','Always-up baseline')} {trend.baseline}/{trend.scored} ·

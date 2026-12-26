@@ -76,31 +76,74 @@ def build(day, sessions, prices, now):
                 generated_at=now.isoformat(), backfilled=True, indices=indices, markdown_report=body)
 
 
-def inventory(records, days, first, today):
+def _created(record, payload):
+    stamp = payload.get("generated_at")
+    moment = datetime.fromisoformat(stamp) if stamp else record.created_at
+    if not isinstance(moment, datetime):
+        raise ValueError("No generation timestamp")
+    # Legacy local reports use naive Shanghai wall time. New backfills carry an offset.
+    return moment.astimezone(CST) if moment.tzinfo else moment.replace(tzinfo=CST)
+
+
+def _close(day):
+    return datetime.fromisoformat(day + "T15:00:00").replace(tzinfo=CST)
+
+
+def inventory(records, days, first, today, references=None):
     groups = defaultdict(list)
     anomalies = []
+    references = references or {}
     for record in records:
+        day = None
         try:
             context = json.loads(record.context_snapshot or "{}")
             payload = context.get("market_review_payload") or {}
-            if context.get("market_review_region") != "cn":
+            region = str(context.get("market_review_region") or "")
+            if "cn" not in region.split(","):
                 continue
+            if region != "cn":
+                payload = payload["markets"]["cn"]
+            if payload.get("region", "cn") != "cn":
+                raise ValueError("Unexpected market")
             day = date.fromisoformat(payload["date"]).isoformat()
             if day < first:
                 continue
-            if day > today or day not in days or not (record.news_content or "").strip():
-                anomalies.append(record.id)
+            created = _created(record, payload)
+            if day > today:
+                reason = "future"
+            elif day not in days:
+                reason = "outside"
+            elif created < _close(day):
+                reason = "early"
+            elif not (record.news_content or "").strip():
+                reason = "empty"
+            else:
+                groups[day].append((record.id, payload, created.isoformat(timespec="seconds")))
                 continue
-            groups[day].append((record.id, payload))
+            # Closes only explain the anomaly. Never transfer the narrative,
+            # forecasts or news to a different session on the strength of a match.
+            matches = [d for d, ref in references.items()
+                       if d < day and _close(d) <= created and compare(payload, ref)]
+            anomalies.append(dict(id=record.id, date=day, reason=reason,
+                                  match=matches[0] if len(matches) == 1 else None))
         except (KeyError, ValueError, TypeError, AttributeError):
-            if record.created_at and record.created_at.date().isoformat() >= first:
-                anomalies.append(record.id)
+            if day or (record.created_at and record.created_at.date().isoformat() >= first):
+                anomalies.append(dict(id=record.id, date=day, reason="invalid", match=None))
     return groups, anomalies
 
 
 def compare(payload, reference):
     try:
-        actual = {item["code"]: float(item["current"]) for item in payload["indices"]}
+        actual = {}
+        for item in payload["indices"]:
+            code = item["code"]
+            if code not in INDICES:
+                continue
+            if code in actual:
+                return False
+            actual[code] = float(item["current"])
+        if set(actual) != set(INDICES) or {i["code"] for i in reference["indices"]} != set(INDICES):
+            return False
         return all(abs(actual[i["code"]]-i["current"]) <= 0.011 for i in reference["indices"])
     except (KeyError, TypeError, ValueError, OverflowError):
         return False
@@ -145,6 +188,7 @@ def run(now, apply=False):
     from src.core.market_review_lock import try_acquire_market_review_lock, release_market_review_lock
     from src.storage import AnalysisHistory, DatabaseManager
 
+    now = now.astimezone(CST)
     config = get_config()
     db = DatabaseManager.get_instance()
     sessions, days = window(now)
@@ -161,7 +205,7 @@ def run(now, apply=False):
         with db.get_session() as session:
             records = session.query(AnalysisHistory).filter_by(report_type="market_review").order_by(
                 AnalysisHistory.id.desc()).all()
-            return inventory(records, days, first, now.date().isoformat())
+            return inventory(records, days, first, now.date().isoformat(), references)
 
     lock = try_acquire_market_review_lock(config)
     if not lock:
@@ -184,12 +228,16 @@ def run(now, apply=False):
         rows = []
         for day in reversed(days):
             found = groups[day]
-            record, payload = found[0] if found else (None, {})
-            verified = bool(found and day in references and all(compare(p, references[day]) for _, p in found))
+            record, payload, _ = found[0] if found else (None, {}, None)
+            versions = [dict(id=rid, generated_at=created, backfilled=bool(p.get("backfilled")),
+                             verified=day in references and compare(p, references[day]))
+                        for rid, p, created in found]
+            verified = bool(versions) and all(v["verified"] for v in versions)
             rows.append(dict(date=day, id=record, count=len(found), verified=verified,
-                             backfilled=bool(payload.get("backfilled"))))
+                             backfilled=bool(payload.get("backfilled")), versions=versions))
         report = dict(checked_at=now.isoformat(timespec="seconds"), start=first, added=added,
-                      invalid_ids=anomalies, rows=rows, trend=trend_check(days, sessions, prices))
+                      invalid_ids=[a["id"] for a in anomalies], exclusions=anomalies,
+                      rows=rows, trend=trend_check(days, sessions, prices))
         return report
     finally:
         release_market_review_lock(lock)

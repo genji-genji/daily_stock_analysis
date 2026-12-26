@@ -2,7 +2,7 @@ import json
 import unittest
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from src.services.review_audit import CST, INDICES, build, compare, inventory, window, trend_check
 
@@ -36,7 +36,85 @@ class AuditTests(unittest.TestCase):
         rows = [record(1, self.day), record(2, self.day), record(3, "2026-12-27")]
         groups, bad = inventory(rows, [self.day], self.day, "2026-12-27")
         self.assertEqual(len(groups[self.day]), 2)
-        self.assertEqual(bad, [3])
+        self.assertEqual(bad, [dict(id=3, date="2026-12-27", reason="outside", match=None)])
+
+    def record(self, day, moment, indices):
+        payload = dict(date=day, generated_at=moment, indices=indices)
+        return SimpleNamespace(id=9, created_at=self.now, news_content="review", context_snapshot=json.dumps({
+            "market_review_region": "cn", "market_review_payload": payload}))
+
+    def test_non_session_match_only_explains_prices_and_never_moves_a_report(self):
+        ref = build(self.day, self.sessions, self.prices, self.now)
+        outside = self.record("2026-12-27", self.now.isoformat(), ref["indices"])
+        rows, issues = inventory([outside], [self.day], self.day, "2026-12-27", {self.day: ref})
+        self.assertFalse(rows)
+        self.assertEqual(issues, [dict(id=9, date="2026-12-27", reason="outside", match=self.day)])
+        prior = self.sessions[-3]
+        _, issues = inventory([outside], [prior, self.day], prior, "2026-12-27", {prior: ref, self.day: ref})
+        self.assertIsNone(issues[0]["match"])
+
+    def test_early_report_does_not_block_close_backfill_or_match_future_prices(self):
+        ref = build(self.day, self.sessions, self.prices, self.now)
+        prior = self.sessions[-3]
+        early = self.record(self.day, self.day + "T06:59:59+00:00", ref["indices"])
+        rows, issues = inventory([early], [self.day], self.day, self.day, {self.day: ref})
+        self.assertFalse(rows)
+        self.assertEqual(issues[0]["reason"], "early")
+        self.assertIsNone(issues[0]["match"])
+        before = self.record(self.day, prior + "T14:59:00", ref["indices"])
+        _, issues = inventory([before], [prior, self.day], prior, self.day, {prior: ref})
+        self.assertIsNone(issues[0]["match"])
+        closed = self.record(self.day, self.day + "T07:00:00+00:00", ref["indices"])
+        rows, issues = inventory([closed], [self.day], self.day, self.day, {self.day: ref})
+        self.assertFalse(issues)
+        self.assertEqual(rows[self.day][0][2], self.day + "T15:00:00+08:00")
+
+    def test_same_code_twice_cannot_verify_a_close(self):
+        ref = build(self.day, self.sessions, self.prices, self.now)
+        self.assertFalse(compare({"indices": ref["indices"] + ref["indices"][:1]}, ref))
+        self.assertFalse(compare(ref, {"indices": []}))
+
+    def test_multi_market_history_uses_the_cn_section_date_only(self):
+        row = self.record(self.day, self.now.isoformat(), [])
+        row.context_snapshot = json.dumps({
+            "market_review_region": "cn,us",
+            "market_review_payload": {"date": "2026-12-27", "markets": {
+                "us": {"date": "2026-12-26"}, "cn": {"date": self.day, "region": "cn"},
+            }},
+        })
+        groups, issues = inventory([row], [self.day], self.day, "2026-12-27")
+        self.assertFalse(issues)
+        self.assertEqual(list(groups), [self.day])
+
+    def test_all_versions_must_be_readable(self):
+        from scripts.audit_investment import probe
+
+        def get(url, **kwargs):
+            response = MagicMock(status_code=200, text='id="root"')
+            body = "missing" if "/history/1/" in url else self.day + " detail" * 20
+            response.json.return_value = dict(content=body, runs=[], accounts=[], drawdown={})
+            return response
+
+        row = dict(date=self.day, id=2, versions=[dict(id=2), dict(id=1)])
+        with patch("scripts.audit_investment.requests.Session") as client:
+            client.return_value.__enter__.return_value.get.side_effect = get
+            self.assertTrue(all(probe(dict(rows=[row])).values()))
+        self.assertFalse(row["readable"])
+        self.assertTrue(row["versions"][0]["readable"])
+        self.assertFalse(row["versions"][1]["readable"])
+
+    def test_interrupted_audit_is_not_an_empty_pass_and_still_runs_other_checks(self):
+        from scripts.audit_investment import audit_once
+
+        with patch("scripts.audit_investment.run", side_effect=RuntimeError("private detail")), \
+                patch("scripts.audit_investment.probe", return_value={"desk": True}), \
+                patch("sys.stderr"), \
+                patch("scripts.audit_investment.regression", return_value={"web": True}):
+            result = audit_once(self.now, True, True)
+        self.assertEqual(result["status"], "failed")
+        self.assertTrue(result["interrupted"])
+        self.assertTrue(result["tests"]["web"])
+        self.assertNotIn("private detail", json.dumps(result))
 
     def test_closed_session_window(self):
         for hour, expected in [(14, "2026-12-24"), (16, "2026-12-25")]:

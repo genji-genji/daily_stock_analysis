@@ -3,7 +3,7 @@ import argparse
 import json
 import subprocess
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -34,11 +34,13 @@ def probe(report):
             except (requests.RequestException, ValueError):
                 checks[label] = False
         for row in report["rows"]:
-            try:
-                content = read(f"/api/v1/history/{row['id']}/markdown").json()["content"] if row["id"] else ""
-                row["readable"] = row["date"] in content and len(content) > 100
-            except (requests.RequestException, ValueError, KeyError, TypeError):
-                row["readable"] = False
+            for version in row["versions"]:
+                try:
+                    content = read(f"/api/v1/history/{version['id']}/markdown").json()["content"]
+                    version["readable"] = isinstance(content, str) and row["date"] in content and len(content) > 100
+                except (requests.RequestException, ValueError, KeyError, TypeError):
+                    version["readable"] = False
+            row["readable"] = bool(row["versions"]) and all(v["readable"] for v in row["versions"])
     return checks
 
 
@@ -51,24 +53,45 @@ def regression():
         "test_scenario_prices.py",
     ):
         checks[pattern] = subprocess.run(
-            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern], cwd=root
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern],
+            cwd=root, stdout=sys.stderr,
         ).returncode == 0
     checks["web"] = subprocess.run([
         "node", "node_modules/vitest/vitest.mjs", "run", "src/utils/decisionReview.test.ts",
         "src/utils/portfolioScenarios.test.ts", "src/utils/riskReview.test.ts",
         "src/pages/__tests__/InvestmentPage.test.tsx", "src/components/layout/__tests__/SidebarNav.test.tsx",
-    ], cwd=web).returncode == 0
+    ], cwd=web, stdout=sys.stderr).returncode == 0
     return checks
 
 
 def evaluate(result):
-    if not all(row["verified"] and row["readable"] for row in result["rows"]) or not all(
+    if result.get("interrupted") or not all(row["verified"] and row["readable"] for row in result["rows"]) or not all(
         [*result["services"].values(), *result["tests"].values()]
     ):
         return "failed"
     if not result["tests"] or result["invalid_ids"] or any(row["count"] > 1 for row in result["rows"]):
         return "review"
     return "passed"
+
+
+def audit_once(now, apply, test):
+    # A calendar/feed failure must not leave the previous successful audit on screen.
+    # Keep exception details (which may contain credentials) out of the public API.
+    try:
+        result = run(now, apply=apply)
+    except Exception as exc:
+        print(f"Review audit interrupted ({type(exc).__name__})", file=sys.stderr)
+        result = dict(checked_at=now.isoformat(timespec="seconds"),
+                      start=(now.date() - timedelta(days=13)).isoformat(), interrupted=True,
+                      invalid_ids=[], exclusions=[], rows=[], trend=None)
+    result["services"] = probe(result)
+    try:
+        result["tests"] = regression() if test else {}
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"Regression runner failed ({type(exc).__name__})", file=sys.stderr)
+        result["tests"] = {"runner": False}
+    result["status"] = evaluate(result)
+    return result
 
 
 def main():
@@ -78,10 +101,7 @@ def main():
     parser.add_argument("--apply", action="store_true")
     parser.add_argument("--test", action="store_true")
     args = parser.parse_args()
-    result = run(datetime.now(CST), apply=args.apply)
-    result["services"] = probe(result)
-    result["tests"] = regression() if args.test else {}
-    result["status"] = evaluate(result)
+    result = audit_once(datetime.now(CST), args.apply, args.test)
     if args.apply:
         path = audit_path(get_config())
         temp = path.with_suffix(".checked")

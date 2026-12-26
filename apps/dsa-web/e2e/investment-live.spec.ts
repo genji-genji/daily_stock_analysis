@@ -339,6 +339,46 @@ test('public notice review opens verified source links from a selected stock', a
   await expect(link).toHaveCount(0);
 });
 
+test('review evidence separates excluded reports, duplicates and audit interruptions',async ({page})=>{
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  let interrupted = false;
+  const day = '2025-06-06';
+  await page.route('**/reviews/quality/recent', async route => {
+    const versions = [23,22].map(id => ({id, verified:true, readable:id !== 22,
+      generated_at:day + 'T17:00:00+08:00', backfilled:false}));
+    await route.fulfill({json:{
+      checked_at:new Date().toISOString(), start:day, status:'failed', services:{desk:true},
+      tests:{web:true}, interrupted, invalid_ids:interrupted ? [] : [24],
+      rows:interrupted ? [] : [{date:day, id:23, count:2, verified:true, readable:false, backfilled:false, versions}],
+      exclusions:interrupted ? [] : [{id:24, date:'2025-06-07', reason:'outside', match:day}],
+      trend:interrupted ? null : {scored:2, hits:1, baseline:1, mixed:2, flat:0, missing:0},
+    }});
+  });
+  await page.route('**/history/*/markdown', async route => {
+    const id = route.request().url().split('/').at(-2);
+    await route.fulfill({json:{content:'## 示例正文 ' + id}});
+  });
+  await page.goto(url.href);
+  const toggle = page.getByRole('button',{name:/近两周复盘/});
+  await toggle.click();
+  await expect(page.getByText(/交易日覆盖 1\/1/)).toBeVisible();
+  await expect(page.getByText(/四个指数点位.*2025-06-06/)).toBeVisible();
+  await page.getByRole('button',{name:/#24.*已排除/}).click();
+  await expect(page.getByText(/已排除，未计入/)).toBeVisible();
+  await expect(page.getByText('示例正文 24')).toBeVisible();
+  await page.getByRole('button',{name:/#22.*正文待查/}).click();
+  await expect(page.getByText('示例正文 22')).toBeVisible();
+  await expect(page.getByText(/已排除，未计入/)).toHaveCount(0);
+  await toggle.click();
+  interrupted = true;
+  await toggle.click();
+  await expect(page.getByText(/复盘核对中断/)).toBeVisible();
+  await expect(page.getByText(/交易日覆盖|示例正文|五日方向相符/)).toHaveCount(0);
+  await expect(page.getByText(/本机服务.*desk/)).toBeVisible();
+});
+
 test('recent quality report loads each audited review',async ({page})=>{
   const url = new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');
