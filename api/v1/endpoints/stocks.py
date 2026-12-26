@@ -619,3 +619,20 @@ def investment_notices(stock_code: str):
         return get_notices(stock_code)
     except Exception as exc:
         raise HTTPException(status_code=503, detail="Disclosure feed unavailable") from exc
+
+
+@router.get("/{stock_code}/scenario-prices")
+def scenario_prices(stock_code: str, kind: str):
+    """Return one public series for client-side comparisons."""
+    from src.services.scenario_prices import load_series
+
+    if not (
+        (kind == "fund" and re.fullmatch(r"[0-9]{6}", stock_code))
+        or (kind == "index" and stock_code == "000300")
+        or (kind == "stock" and re.fullmatch(r"(?:60[0135]|688|00[0123]|30[01])[0-9]{3}", stock_code))
+    ):
+        raise HTTPException(status_code=422, detail="Unsupported asset")
+    try:
+        return load_series(stock_code, kind)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not verify 600 sessions and adjustment basis") from exc

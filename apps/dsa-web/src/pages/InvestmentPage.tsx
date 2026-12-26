@@ -6,6 +6,7 @@ import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
 import ReviewQuality from '../components/ReviewQuality';
+import PortfolioScenarios from '../components/PortfolioScenarios';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
 import NoticeReview from '../components/NoticeReview';
@@ -166,6 +167,7 @@ export default function InvestmentPage() {
     {practice && <HistoryPractice initialCode={symbol} />}
     <div hidden={practice} className="space-y-5">
     <ReviewQuality />
+    <PortfolioScenarios />
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>

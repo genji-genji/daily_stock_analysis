@@ -1,0 +1,177 @@
+// Standalone so the browser and offline verification use identical execution rules.
+export interface Series {
+  code: string;
+  kind: 'fund' | 'stock' | 'index';
+  name: string;
+  source: string;
+  dates: string[];
+  prices: number[];
+}
+
+export interface Portfolio {
+  codes: string[];
+  values: number[];
+  cash: number;
+  limit: number;
+}
+
+export function checkPortfolio(p: Portfolio) {
+  if (p.codes.length !== 3 || p.codes[0] === p.codes[1] ||
+      !p.codes.every(c => typeof c === 'string' && /^[0-9]{6}$/.test(c)) ||
+      !/^(?:60[0135]|688|00[0123]|30[01])/.test(p.codes[2]) ||
+      p.values.length !== 3 || !p.values.every(v => Number.isFinite(v) && v > 0) ||
+      !Number.isFinite(p.cash) || p.cash < 0 || !Number.isFinite(p.limit) || p.limit <= 0)
+    throw new Error('Invalid portfolio');
+}
+
+export function readSnapshot(raw: string): Portfolio {
+  const data = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  const positions = data.positions;
+  if (!Array.isArray(positions) || positions.length !== 3 ||
+      (data.currency && data.currency !== 'CNY') ||
+      positions.some((row, i) => row.type !== (i === 2 ? 'stock' : 'fund')))
+    throw new Error('Unexpected positions or currency');
+  const result = { codes: positions.map(r => r.code), values: positions.map(r => r.value),
+    cash: data.cash, limit: data.additional_investment_loss_tolerance };
+  checkPortfolio(result);
+  return result;
+}
+
+const horizon = 60;
+const mean = (a: number[]) => a.reduce((v, x) => v + x, 0) / a.length;
+const change = (p: number[], i: number, n: number) => p[i] / p[i - n] - 1;
+const ma = (p: number[], i: number, n: number) => mean(p.slice(i - n + 1, i + 1));
+const weak = (p: number[], i: number) => p[i] < ma(p, i, 20) && ma(p, i, 20) < ma(p, i, 60);
+
+function centeredReturns(p: number[]) {
+  const moves = p.slice(-60).map((v, j) => v / p[p.length - 61 + j] - 1);
+  const avg = mean(moves);
+  return moves.map(v => v - avg);
+}
+
+const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+const modes = ['hold', 'next', 'staged', 'rebound'] as const;
+type Mode = typeof modes[number];
+
+// Signal at close t is actionable only at t+1. The amount specifies a fraction
+// of starting units, so proceeds change with the actual execution price.
+function sales(mode: Mode, prices: number[], start: number, trigger: number) {
+  if (mode === 'hold') return [];
+  if (mode === 'next') return [[1, 1]];
+  if (mode === 'staged') return [[1, 0.5], [21, 0.5]];
+  for (let d = 1; d <= 20; d++) {
+    if (prices[start + d] >= prices[start] * (1 + trigger) - 1e-10) return [[d + 1, 1]];
+  }
+  return [];
+}
+
+export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[], trigger: number, fee: number) {
+  checkPortfolio(p);
+  if (amounts.length !== 2 || amounts.some((v, k) => !Number.isFinite(v) || v < 0 || v > p.values[k]) ||
+      !(trigger > 0 && Number.isFinite(trigger) && fee >= 0 && fee < 1))
+    throw new Error('Invalid scenario');
+  const dates = data[0].dates;
+  const last = dates.length - 1;
+  const codes = [...p.codes, '000300'];
+  if (last < horizon || data.length !== 4 || data.some((s, i) =>
+    s.kind !== ['fund', 'fund', 'stock', 'index'][i] || s.code !== codes[i] ||
+    s.prices.length !== dates.length || s.dates.length !== dates.length ||
+    s.dates.some((d, k) => d !== dates[k] || (k > 0 && d <= dates[k - 1])) ||
+    s.prices.some(v => !Number.isFinite(v) || v <= 0))) throw new Error('Series mismatch');
+
+  const prices = data.map(s => s.prices);
+  const metrics = data.map(({prices: a, code, name, source}, k) => ({
+    code, name, source, price: a[last], ma20: ma(a, last, 20), ma60: ma(a, last, 60),
+    move20: change(a, last, 20), move60: change(a, last, 60), weak: weak(a, last),
+    impact: k < 3 ? change(a, last, 60) * p.values[k] : null,
+  }));
+  const [a, b] = prices.map(centeredReturns);
+  const denom = Math.sqrt(dot(a, a) * dot(b, b));
+  const summaries = modes.map(mode => ({
+    mode, worst: 0, worstStart: '', breaches: 0, recentLoss: 0, recentEnd: 0,
+    missedUpside: 0, savedDownside: 0, neverTriggered: 0,
+  }));
+  const years = new Map<string, {windows: number; breaches: number[]; worst: number[]}>();
+  let up = 0, down = 0, weakWindows = 0, weakWins = 0, asSevere = 0;
+  // Intersect the feasible fractions for every path and every intermediate
+  // close. A later sale cannot repair a breach at the first close.
+  let lower = 0, upper = 1;
+  const split = Math.floor(dates.length / 2);
+  const validation = {
+    through: dates[split - 1], fraction: null as number | null,
+    windows: 0, breaches: 0, worst: 0,
+  };
+  const windows = dates.length - horizon;
+  for (let start = 0; start < windows; start++) {
+    const year = dates[start].slice(0, 4);
+    const withinYear = dates[start + horizon].startsWith(year);
+    const group = years.get(year) ?? {windows: 0, breaches: modes.map(() => 0), worst: modes.map(() => 0)};
+    if (withinYear) {
+      group.windows++;
+      years.set(year, group);
+    }
+    const sameTrend = start >= 59 && [0, 1, 3].every(k => weak(prices[k], start));
+    if (start >= horizon && [0, 1].every(k => change(prices[k], start, horizon) <= metrics[k].move60))
+      asSevere++;
+    let holdEnd = 0;
+    for (const [modeIndex, row] of summaries.entries()) {
+      const trades = amounts.map((v, k) => v ? sales(row.mode, prices[k], start, trigger) : []);
+      if (row.mode === 'rebound' && !trades.some(t => t.length)) row.neverTriggered++;
+      let loss = 0, pnl = 0, validationLoss = 0;
+      for (let d = 1; d <= horizon; d++) {
+        const ratio = (k: number, day: number) => prices[k][start + day] / prices[k][start];
+        pnl = p.values.reduce((sum, v, k) => sum + v * (ratio(k, d) - 1), 0);
+        if (row.mode === 'hold') {
+          const delta = [0, 1].reduce((sum, k) =>
+            sum + p.values[k] * (ratio(k, 1) * (1 - fee) - ratio(k, d)), 0);
+          if (start >= split && validation.fraction !== null)
+            validationLoss = Math.max(validationLoss, -pnl - validation.fraction * delta);
+          const gap = -p.limit - pnl;
+          if (delta > 0) lower = Math.max(lower, gap / delta);
+          else if (delta < 0) upper = Math.min(upper, gap / delta);
+          else if (gap > 1e-7) lower = Infinity;
+        }
+        trades.forEach((orders, k) => {
+          for (const [day, fraction] of orders) {
+            if (d >= day) pnl += amounts[k] * fraction * (ratio(k, day) * (1 - fee) - ratio(k, d));
+          }
+        });
+        loss = Math.max(loss, -pnl);
+      }
+      if (row.mode === 'hold') {
+        // Freeze the fraction before seeing any of the test period.
+        // Windows straddling the split are excluded from both halves.
+        if (start + horizon === split - 1 && lower <= upper) validation.fraction = lower;
+        if (start >= split && validation.fraction !== null) {
+          validation.windows++;
+          validation.worst = Math.max(validation.worst, validationLoss);
+          if (validationLoss > p.limit + 1e-7) validation.breaches++;
+        }
+        holdEnd = pnl;
+        if (pnl > 0) up++;
+        if (pnl < 0) down++;
+        if (sameTrend) {
+          weakWindows++;
+          if (pnl > 0) weakWins++;
+        }
+      }
+      if (holdEnd > 0) row.missedUpside += holdEnd - pnl;
+      if (holdEnd < 0) row.savedDownside += pnl - holdEnd;
+      if (loss > row.worst) { row.worst = loss; row.worstStart = dates[start]; }
+      if (loss > p.limit + 1e-7) row.breaches++;
+      if (withinYear) {
+        group.worst[modeIndex] = Math.max(group.worst[modeIndex], loss);
+        if (loss > p.limit + 1e-7) group.breaches[modeIndex]++;
+      }
+      if (start === windows - 1) { row.recentLoss = loss; row.recentEnd = pnl; }
+    }
+  }
+  return {
+    first: dates[0], last: dates[last], windows, metrics, weakWindows, weakWins, asSevere, up, down,
+    correlation: denom ? dot(a, b) / denom : null,
+    minFraction: lower <= upper ? lower : null, validation,
+    years: Array.from(years, ([year, values]) => ({year, ...values})),
+    rows: summaries.map(row => ({ ...row, missedUpside: up ? row.missedUpside / up : null,
+      savedDownside: down ? row.savedDownside / down : null })),
+  };
+}

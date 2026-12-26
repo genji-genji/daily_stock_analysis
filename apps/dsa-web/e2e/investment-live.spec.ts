@@ -9,6 +9,45 @@ test.use({
   video: 'off', screenshot: 'off', trace: 'off',
 });
 
+test('portfolio scenarios use code-only requests, invalidate edits and fit mobile', async ({ page }) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const seen: string[] = [];
+  const dates = Array.from({length:600}, (_, i) => new Date(Date.UTC(2023, 0, i + 1)).toISOString().slice(0, 10));
+  await page.route('**/scenario-prices?*', async route => {
+    const request = new URL(route.request().url());
+    const code = request.pathname.split('/').at(-2);
+    const kind = request.searchParams.get('kind');
+    seen.push(code + request.search);
+    expect(route.request().method()).toBe('GET');
+    expect(route.request().postData()).toBeNull();
+    const prices = Array(600).fill(10);
+    if (code === '000011') prices[599] = 5;
+    await route.fulfill({json:{code, kind, source:'fixture', name:'示例', dates, prices}});
+  });
+  await page.goto(url.href);
+  const panel = page.locator('#scenarios');
+  await panel.locator('summary').click();
+  const snapshot = {positions:[
+    {type:'fund', code:'000011', value:400}, {type:'fund', code:'000012', value:300},
+    {type:'stock', code:'600001', value:500},
+  ], cash:120, additional_investment_loss_tolerance:100};
+  await panel.locator('input[type=file]').setInputFiles({
+    name:'example.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(snapshot)),
+  });
+  await expect(panel.getByLabel('基金一代码')).toHaveValue('000011');
+  await panel.getByRole('button', {name:'比较四种方案'}).click();
+  await expect(panel.getByText(/最低比例约.*50.00%/)).toBeVisible();
+  expect(seen.sort()).toEqual(['000011?kind=fund','000012?kind=fund','000300?kind=index','600001?kind=stock']);
+  await page.setViewportSize({width:320,height:844});
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await panel.getByText('填入测试金额，再比较').click();
+  await expect(panel.getByLabel('基金一试减金额')).toHaveValue('200.00');
+  await expect(panel.getByText(/最低比例约/)).toHaveCount(0);
+  await page.reload();
+  await expect(panel.getByLabel('基金一代码')).toHaveValue('');
+});
+
 test('mobile candidate to disclosures, local note and due review', async ({ page }) => {
   test.setTimeout(120000);
   const url = new URL('/investment', origin);

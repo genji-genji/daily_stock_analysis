@@ -46,12 +46,16 @@ def regression():
     root = Path(__file__).resolve().parents[1]
     web = root / "apps/dsa-web"
     checks = {}
-    for pattern in ("test_review_audit.py", "test_investment_notices.py", "test_stock_history_metadata.py"):
+    for pattern in (
+        "test_review_audit.py", "test_investment_notices.py", "test_stock_history_metadata.py",
+        "test_scenario_prices.py",
+    ):
         checks[pattern] = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern], cwd=root
         ).returncode == 0
     checks["web"] = subprocess.run([
         "node", "node_modules/vitest/vitest.mjs", "run", "src/utils/decisionReview.test.ts",
+        "src/utils/portfolioScenarios.test.ts",
         "src/pages/__tests__/InvestmentPage.test.tsx", "src/components/layout/__tests__/SidebarNav.test.tsx",
     ], cwd=web).returncode == 0
     return checks
