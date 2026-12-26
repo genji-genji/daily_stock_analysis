@@ -207,6 +207,7 @@ test('historical exercise hides later dates and advances without fetching again'
   await expect(page.getByText(/2025-03-21/)).toHaveCount(0);
   await page.getByRole('button',{name:'更低',exact:true}).click();
   await expect(page.getByText(/2025-03-21.*判断相符/)).toBeVisible();
+  await page.getByText('保存本题').click();
   await page.getByText('前进 60 根再练').click();
   await expect(page.getByText(/观察截至 2025-04-30/)).toBeVisible();
   await expect(page.getByText(/判断相符/)).toHaveCount(0);
@@ -214,4 +215,13 @@ test('historical exercise hides later dates and advances without fetching again'
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.getByText('返回研究页').click();
   await expect(page.getByText('持仓概览')).toBeVisible();
+  await page.reload();
+  await page.getByRole('button',{name:'历史行情练习'}).click();
+  await page.getByText('重练本题').click();
+  await expect(page.getByText(/观察截至 2025-03-01/)).toBeVisible();
+  await expect(page.getByText(/2025-03-21/)).toHaveCount(0);
+  await page.getByRole('button',{name:'更高',exact:true}).click();
+  await expect(page.getByText('本题已收录')).toBeDisabled();
+  await expect(page.getByText('练习本 · 1 · 错题 0')).toBeVisible();
+  expect(calls).toBe(1);
 });

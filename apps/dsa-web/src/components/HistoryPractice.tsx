@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { stocksApi, type StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { trendOf } from '../utils/investment';
+import PracticeBook from './PracticeBook';
 import CandleLesson from './CandleLesson';
 
 const button = 'rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50';
@@ -42,8 +43,8 @@ export default function HistoryPractice({initialCode}:{initialCode:string}) {
   const options = [t('更低','Lower'),t('持平','Flat'),t('更高','Higher')];
   return <section className="mx-auto max-w-3xl space-y-3 rounded-2xl border border-border bg-card p-3 [overflow-wrap:anywhere]">
     <h2>{t('历史行情练习','Historical practice')}</h2>
-    <p className="text-sm">{t('按时间顺序练习。只在本页隐藏后续日线，复权价格可能含事后调整。退出不保存答案。',
-      'Practice in date order. Later bars are hidden on screen. Adjusted prices may reflect later events. Answers are temporary.')}</p>
+    <p className="text-sm">{t('按时间顺序练习。只在本页隐藏后续日线，复权价格可能含事后调整。答题后可手动保存到本机。',
+      'Practice in date order. Later bars are hidden on screen. Adjusted prices may reflect later events. Save locally after answering if desired.')}</p>
     <form className="flex flex-wrap gap-2" onSubmit={e => {
       e.preventDefault();
       if (!busy) void start(String(new FormData(e.currentTarget).get('code')));
@@ -80,5 +81,12 @@ export default function HistoryPractice({initialCode}:{initialCode:string}) {
         }}>{t('前进 60 根再练','Advance 60 bars')}</button> : <p>{t('本段练习结束','End of available exercises')}</p>}
       </div>}
     </>}
+    <PracticeBook history={session} end={end} guess={guess} busy={busy} onRetry={(snapshot,cutoff) => {
+      setSession(snapshot);
+      setEnd(cutoff);
+      setFailed(false);
+      setGuess(undefined);
+      window.scrollTo(0,0);
+    }}/>
   </section>;
 }

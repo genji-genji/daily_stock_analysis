@@ -271,3 +271,48 @@ it('rejects a duplicate date in the hidden practice window', async () => {
     expect(screen.queryByRole('button',{name:'更高'})).toBeNull();
   } finally { history.mockRestore(); }
 });
+
+it('saves practice separately and replays the original observation without new prices', async () => {
+  localStorage.clear();
+  const data = Array.from({length:180},(_,i) => ({
+    date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+    open:10,high:12,low:10,close:i===79?12:10,
+  }));
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({stockCode:'000001',period:'daily',data});
+  try {
+    const page = <MemoryRouter><InvestmentPage /></MemoryRouter>;
+    const view = render(page);
+    fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
+    fireEvent.change(screen.getByLabelText('练习代码'),{target:{value:'000001'}});
+    fireEvent.click(screen.getByText('开始练习'));
+    await screen.findByText(/观察截至 2025-03-01/);
+    fireEvent.click(screen.getByRole('button',{name:'更低'}));
+    expect(localStorage.getItem('dsa.investment.practice.v1')).toBeNull();
+    fireEvent.click(screen.getByText('保存本题'));
+    expect(localStorage.getItem('dsa.investment.decisions.v1')).toBeNull();
+    view.unmount();
+    render(page);
+    fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
+    fireEvent.click(screen.getByText('只看错题'));
+    fireEvent.click(screen.getByText('重练本题'));
+    expect(screen.queryByText(/2025-03-21/)).toBeNull();
+    expect(screen.queryByText('只看错题')).toBeNull();
+    fireEvent.click(screen.getByRole('button',{name:'更高'}));
+    expect(screen.getByText('本题已收录')).toBeDisabled();
+    expect(screen.getByText('练习本 · 1 · 错题 1')).toBeVisible();
+    expect(history).toHaveBeenCalledTimes(1);
+    vi.spyOn(window,'confirm').mockReturnValueOnce(true);
+    fireEvent.click(screen.getByText('删除练习'));
+    expect(localStorage.getItem('dsa.investment.practice.v1')).toBe('[]');
+    await screen.findByText(/暂无历史/);
+  } finally { vi.restoreAllMocks(); localStorage.clear(); }
+});
+
+it('keeps malformed practice records intact', () => {
+  localStorage.setItem('dsa.investment.practice.v1','[{}]');
+  render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
+  expect(screen.getByText(/练习本不可读/)).toBeVisible();
+  expect(localStorage.getItem('dsa.investment.practice.v1')).toBe('[{}]');
+  localStorage.clear();
+});
