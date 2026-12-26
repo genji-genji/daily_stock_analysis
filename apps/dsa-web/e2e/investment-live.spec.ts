@@ -240,3 +240,22 @@ test('public notice review opens verified source links from a selected stock', a
   await page.getByRole('button',{name:'查看趋势'}).click();
   await expect(link).toHaveCount(0);
 });
+
+test('recent quality report loads each audited review',async ({page})=>{
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  await page.getByRole('button',{name:/近两周复盘/}).click();
+  await expect(page.getByText(/交易日覆盖/)).toBeVisible();
+  const buttons = page.getByRole('button',{name:/20[0-9]{2}-.*(事后补录|原报告)/});
+  const count = await buttons.count();
+  expect(count).toBeGreaterThan(0);
+  for (let i=0;i<count;i++){
+    const button = buttons.nth(i);
+    const day = (await button.innerText()).slice(0,10);
+    await button.click();
+    await expect(page.locator('.home-markdown-prose').first()).toContainText(day);
+  }
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});

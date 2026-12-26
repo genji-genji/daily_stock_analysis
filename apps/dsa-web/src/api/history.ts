@@ -25,7 +25,19 @@ export interface GetHistoryListOptions {
   signal?: AbortSignal;
 }
 
+export type ReviewAudit = {
+  checkedAt:string; start:string; status:'passed'|'review'|'failed'; invalidIds:number[];
+  services:Record<string,boolean>; tests:Record<string,boolean>;
+  rows:Array<{date:string; id:number|null; count:number; verified:boolean; readable:boolean; backfilled:boolean}>;
+  trend:{scored:number; hits:number; baseline:number; mixed:number; flat:number; missing:number};
+};
+
 export const historyApi = {
+  async reviewAudit():Promise<ReviewAudit> {
+    const response = await apiClient.get('/api/v1/history/reviews/quality/recent');
+    return toCamelCase<ReviewAudit>(response.data);
+  },
+
   /**
    * 获取历史分析列表
    * @param params 筛选和分页参数

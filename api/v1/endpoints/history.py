@@ -1052,3 +1052,16 @@ def get_history_markdown(
         )
 
     return MarkdownReportResponse(content=markdown_content)
+
+
+@router.get("/reviews/quality/recent")
+def get_review_quality():
+    """Return the latest local audit without running a backfill on GET."""
+    import json
+    from src.config import get_config
+    from src.services.review_audit import audit_path
+
+    try:
+        return json.loads(audit_path(get_config()).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail="Review audit unavailable") from exc
