@@ -748,6 +748,40 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   await expect(page.getByText(/本机服务.*desk/)).toBeVisible();
 });
 
+test('report timing counts mixed versions once and identifies the selected publication',async ({page})=>{
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  const version = (id:number, date:string, backfilled=false) => ({
+    id, generated_at:date + 'T17:05:22+08:00', backfilled, verified:true, readable:true,
+  });
+  const row = (date:string, versions:ReturnType<typeof version>[]) => ({
+    date, count:versions.length, ...versions[0], versions,
+  });
+  await page.route('**/reviews/quality/recent', route=>route.fulfill({json:{
+    checked_at:new Date().toISOString(), start:'2025-06-03', status:'failed', services:{desk:true},
+    tests:{web:true}, invalid_ids:[], rows:[
+      row('2025-06-06',[version(1,'2025-06-06'),version(5,'2025-06-07'),version(6,'2025-06-08',true)]),
+      row('2025-06-05',[version(3,'2025-06-06')]),
+      row('2025-06-04',[version(4,'2025-06-07',true)]),
+      {date:'2025-06-03',id:null,count:0,versions:[],verified:false,readable:false,backfilled:false},
+    ],
+    trend:{scored:2,hits:1,baseline:1,mixed:2,flat:0,missing:0},
+  }}));
+  await page.route('**/history/*/markdown', route=>route.fulfill({json:{content:'## 示例正文'}}));
+  await page.goto(url.href);
+  await page.getByRole('button',{name:/近两周复盘/}).click();
+  await expect(page.getByText(/交易日覆盖 3\/4/)).toBeVisible();
+  await expect(page.getByText('有当日原报告 1 · 原报告均跨日 1 · 仅有补录 1')).toBeVisible();
+  await page.getByRole('button',{name:/2025-06-06.*原报告 ×3/}).click();
+  await expect(page.getByText(/当日原报告 · 交易日 2025-06-06.*上海.*2025-06-06/)).toBeVisible();
+  await page.getByRole('button',{name:/#5 .*跨日原报告/}).click();
+  await expect(page.getByText(/跨日原报告 · 交易日 2025-06-06.*上海.*2025-06-07/)).toBeVisible();
+  await page.getByRole('button',{name:/#6 .*事后补录/}).click();
+  await expect(page.getByText(/事后补录 · 交易日 2025-06-06.*上海.*2025-06-08/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test('longer index replay separates years, missing history and inconsistent closes',async ({page})=>{
   const url = new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');
@@ -792,7 +826,7 @@ test('recent quality report loads each audited review',async ({page})=>{
   await page.goto(url.href);
   await page.getByRole('button',{name:/近两周复盘/}).click();
   await expect(page.getByText(/交易日覆盖/)).toBeVisible();
-  const buttons = page.getByRole('button',{name:/20[0-9]{2}-.*(事后补录|原报告)/});
+  const buttons = page.getByRole('button',{name:/^20[0-9]{2}-.*(事后补录|原报告)/});
   const count = await buttons.count();
   expect(count).toBeGreaterThan(0);
   for (let i=0;i<count;i++){

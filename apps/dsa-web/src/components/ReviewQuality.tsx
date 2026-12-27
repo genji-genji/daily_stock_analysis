@@ -92,6 +92,15 @@ export default function ReviewQuality() {
   };
   const duplicates = report?.rows.filter(r => r.count > 1 && r.versions?.length) ?? [];
   const excluded = report?.exclusions?.find(x => x.id === selected);
+  const selectedRow = report?.rows.find(r => r.versions?.some(v => v.id === selected));
+  const version = selectedRow?.versions?.find(v => v.id === selected);
+  // The audit normalizes timestamps to Shanghai time. Count sessions, not files.
+  const covered = report?.rows.filter(r => r.id) ?? [];
+  const timed = covered.every(r => r.versions?.length === r.count);
+  const sameDay = covered.filter(r => r.versions?.some(v => !v.backfilled && v.generatedAt.slice(0,10) === r.date));
+  const onlyBackfills = covered.filter(r => r.versions?.every(v => v.backfilled));
+  const timing = (day:string, stamp:string, replay:boolean) => replay ? t('事后补录','Backfill')
+    : stamp.slice(0,10) === day ? t('当日原报告','Same-day original') : t('跨日原报告','Later original');
   return <section className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-3 text-sm [overflow-wrap:anywhere]">
     <button aria-expanded={open} className="font-semibold" onClick={() => {
       if (!open && !busy) void load();
@@ -110,9 +119,13 @@ export default function ReviewQuality() {
           'Review audit interrupted. Coverage and historical results unavailable. Check local logs.')}</p>}
       </>}
       {report && trend && <>
-        <p>{t('交易日覆盖','Sessions covered')} {report.rows.filter(r=>r.id).length}/{report.rows.length} ·
-          {t('补录','Backfilled')} {report.rows.filter(r=>r.backfilled).length} ·
+        <p>{t('交易日覆盖','Sessions covered')} {covered.length}/{report.rows.length} ·
           {t('日期或正文异常','Date or content issues')} {report.invalidIds.length}</p>
+        {!!covered.length && timed && <div className="space-y-1 rounded-lg bg-teal-500/10 p-2">
+          <p>{t('有当日原报告','Same-day original')} {sameDay.length} · {t('原报告均跨日','Only later originals')} {covered.length-sameDay.length-onlyBackfills.length} · {t('仅有补录','Backfills only')} {onlyBackfills.length}</p>
+          <p className="text-xs">{t('按交易日计数。跨日原报告和补录可供复查，不能当成当天已经给出的判断。收盘价核对通过也无法证明判断准确。',
+            'Counts are by session. Later reports and backfills cannot establish what was known that day. Matching closes do not validate forecasts.')}</p>
+        </div>}
         <p>{t('四指数收盘价一致','Four closes verified')} {report.rows.filter(r=>r.verified).length}/{report.rows.length} ·
           {t('正文可读','Readable')} {report.rows.filter(r=>r.readable).length}/{report.rows.length}</p>
         <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -132,10 +145,10 @@ export default function ReviewQuality() {
                 {t('仅供排查，不能将正文或判断追溯到该日。','Price matches cannot backdate commentary or forecasts.')}</p>}
             </div>)}
             {duplicates.map(r => <div key={r.date}>
-              <p>{r.date} · {t('同日多份，按生成时间核对','Multiple reports · Check generation times')}</p>
+              <p>{r.date} · {t('同日多份，优先展示当日原报告','Multiple reports · Same-day originals first')}</p>
               {r.versions?.map(v => <button key={v.id} disabled={busy} className="block py-1 text-left underline"
                 onClick={() => load(v.id)}>
-                #{v.id} · {v.generatedAt.slice(0,19).replace('T',' ')} · {v.backfilled?t('补录','Backfill'):t('原文','Original')}
+                #{v.id} · {v.generatedAt.slice(0,19).replace('T',' ')} · {timing(r.date,v.generatedAt,v.backfilled)}
                 {' · '}{v.verified?t('点位一致','Prices match'):t('点位待查','Check prices')}
                 {' · '}{v.readable?t('可读','Readable'):t('正文待查','Check text')}
               </button>)}
@@ -143,6 +156,10 @@ export default function ReviewQuality() {
           </div>}
         {content && <div>
           <p className="font-semibold">#{selected} {excluded && t(' · 已排除，未计入交易日覆盖',' · Excluded from session coverage')}</p>
+          {selectedRow && version && <p className="mb-2 text-sm">
+            {timing(selectedRow.date,version.generatedAt,version.backfilled)} · {t('交易日','Session')} {selectedRow.date}
+            {' · '}{t('生成时间（上海）','Generated (Shanghai)')} {version.generatedAt.slice(0,19).replace('T',' ')}
+          </p>}
           <div className="max-h-96 overflow-auto"><ReportMarkdownBody content={content}/></div>
         </div>}
         <h3>{t('均线规则回放 · 预测能力待验证','MA rule replay · Educational only')}</h3>

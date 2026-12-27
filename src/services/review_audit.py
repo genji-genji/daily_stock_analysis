@@ -11,6 +11,11 @@ INDICES = {"sh000001": "上证指数", "sz399001": "深证成指", "sh000300": "
 PREFIX = "cn_close_replay_"
 
 
+def is_backfill(payload, query_id=None):
+    """Recognize replay rows even when only the reserved query ID survived."""
+    return bool(payload.get("backfilled")) or (isinstance(query_id, str) and query_id.startswith(PREFIX))
+
+
 def window(now):
     from src.core.trading_calendar import get_trading_dates
 
@@ -76,7 +81,7 @@ def build(day, sessions, prices, now):
                 generated_at=now.isoformat(), backfilled=True, indices=indices, markdown_report=body)
 
 
-def _created(record, payload):
+def review_created_at(record, payload):
     stamp = payload.get("generated_at")
     moment = datetime.fromisoformat(stamp) if stamp else record.created_at
     if not isinstance(moment, datetime):
@@ -101,14 +106,17 @@ def inventory(records, days, first, today, references=None):
             region = str(context.get("market_review_region") or "")
             if "cn" not in region.split(","):
                 continue
+            replay = is_backfill(payload, getattr(record, "query_id", None))
             if region != "cn":
                 payload = payload["markets"]["cn"]
+            if replay:
+                payload = {**payload, "backfilled": True}
             if payload.get("region", "cn") != "cn":
                 raise ValueError("Unexpected market")
             day = date.fromisoformat(payload["date"]).isoformat()
             if day < first:
                 continue
-            created = _created(record, payload)
+            created = review_created_at(record, payload)
             if day > today:
                 reason = "future"
             elif day not in days:
@@ -118,7 +126,7 @@ def inventory(records, days, first, today, references=None):
             elif not (record.news_content or "").strip():
                 reason = "empty"
             else:
-                groups[day].append((record.id, payload, created.isoformat(timespec="seconds")))
+                groups[day].append((record.id, payload, created.isoformat()))
                 continue
             # Closes only explain the anomaly. Never transfer the narrative,
             # forecasts or news to a different session on the strength of a match.
@@ -129,6 +137,12 @@ def inventory(records, days, first, today, references=None):
         except (KeyError, ValueError, TypeError, AttributeError):
             if day or (record.created_at and record.created_at.date().isoformat() >= first):
                 anomalies.append(dict(id=record.id, date=day, reason="invalid", match=None))
+    # Keep every version. A later import or a post-midnight rewrite should
+    # not replace a same-session original in the default reader.
+    for day, versions in groups.items():
+        versions.sort(key=lambda v: (
+            not is_backfill(v[1]), v[2][:10] == day, v[2], v[0],
+        ), reverse=True)
     return groups, anomalies
 
 

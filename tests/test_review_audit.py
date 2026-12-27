@@ -40,6 +40,20 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(len(groups[self.day]), 2)
         self.assertEqual(bad, [dict(id=3, date="2026-12-27", reason="outside", match=None)])
 
+    def test_prefer_latest_same_session_original_over_later_publications(self):
+        rows = []
+        for rid, stamp in [(10, "2026-12-27T00:02"), (8, self.day + "T17:00"),
+                           (6, self.day + "T10:00+00:00"), (4, self.day + "T20:30")]:
+            record = self.record(self.day, stamp, [])
+            record.id = rid
+            if rid == 4:
+                record.query_id = "cn_close_replay_" + self.day
+            rows.append(record)
+        grouped, issues = inventory(rows, [self.day], self.day, "2026-12-27")
+        self.assertFalse(issues)
+        self.assertEqual([item[0] for item in grouped[self.day]], [6, 8, 10, 4])
+        self.assertTrue(grouped[self.day][-1][1]["backfilled"])
+
     def record(self, day, moment, indices):
         payload = dict(date=day, generated_at=moment, indices=indices)
         return SimpleNamespace(id=9, created_at=self.now, news_content="review", context_snapshot=json.dumps({
@@ -145,6 +159,68 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(evaluate(result), "review")
         row["verified"] = False
         self.assertEqual(evaluate(result), "failed")
+
+
+class ReviewContextTests(unittest.TestCase):
+    def setUp(self):
+        from src.services.daily_market_context import DailyMarketContextService
+
+        self.day = datetime(2025, 6, 6).date()
+        self.db = MagicMock()
+        self.service = DailyMarketContextService(
+            db_manager=self.db, today_fn=lambda: self.day + timedelta(days=2),
+        )
+        self.options = dict(region="cn", config=SimpleNamespace(report_language="zh"),
+                            notifier=None, target_date=self.day)
+
+    def record(self, rid, **metadata):
+        payload = dict(date=self.day.isoformat(), markdown_report="Fixture " + str(rid), **metadata)
+        return SimpleNamespace(
+            id=rid, query_id="fixture", report_type="market_review",
+            created_at=datetime(2025, 6, 6, 19), news_content="Fixture",
+            context_snapshot=json.dumps(dict(market_review_region="cn", market_review_payload=payload)),
+        )
+
+    def test_backfill_never_becomes_live_context_even_for_matching_query(self):
+        replay = self.record(5, backfilled=True)
+        fallback = self.record(4)
+        fallback.query_id = "cn_close_replay_" + self.day.isoformat()
+        fallback.context_snapshot = json.dumps(dict(market_review_region="cn"))
+        nested = self.record(3, markets={"cn": {"backfilled": True, "markdown_report": "Replay"}})
+        for record in (replay, fallback, nested):
+            self.db.get_analysis_history.return_value = [record]
+            result = self.service.get_context(**self.options, current_query_id=record.query_id,
+                                              require_query_id_match=True, allow_generate=False)
+            self.assertIsNone(result)
+
+    def test_history_skips_later_version_and_uses_shanghai_date(self):
+        self.db.get_analysis_history.return_value = [
+            self.record(5, backfilled=True), self.record(4, generated_at="bad"),
+            self.record(3, generated_at="2025-06-06T16:00:00+00:00"),
+            self.record(2, generated_at="2025-06-06T15:59:59+00:00"),
+        ]
+        context = self.service.get_context(**self.options, allow_generate=False)
+        self.assertEqual(context.history_id, 2)
+        self.assertEqual(context.full_report, "Fixture 2")
+
+    def test_no_live_generation_to_replace_a_missing_historical_report(self):
+        self.db.get_analysis_history.return_value = [self.record(1, backfilled=True)]
+        with patch.object(self.service, "_run_market_review_context") as generate:
+            for refresh in (False, True):
+                self.assertIsNone(self.service.get_context(**self.options, force_refresh=refresh))
+            self.options["target_date"] = self.day + timedelta(days=3)
+            self.assertIsNone(self.service.get_context(**self.options))
+            generate.assert_not_called()
+
+    def test_explicit_session_needs_a_confirmed_exchange_day_even_on_cache_hit(self):
+        self.db.get_analysis_history.return_value = [self.record(1)]
+        self.assertIsNotNone(self.service.get_context(**self.options))
+        with patch("src.core.trading_calendar.get_trading_dates", return_value=None):
+            self.assertIsNone(self.service.get_context(**self.options))
+        self.options["target_date"] = self.day + timedelta(days=2)
+        with patch.object(self.service, "_run_market_review_context") as generate:
+            self.assertIsNone(self.service.get_context(**self.options))
+            generate.assert_not_called()
 
 
 class IndexReplayTests(unittest.TestCase):

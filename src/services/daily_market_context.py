@@ -18,6 +18,7 @@ from src.core.market_review_lock import (
     try_acquire_market_review_lock,
 )
 from src.report_language import normalize_report_language
+from src.services.review_audit import CST, is_backfill, review_created_at
 from src.services.run_diagnostics import (
     activate_run_diagnostic_context,
     reset_run_diagnostic_context,
@@ -97,6 +98,7 @@ class DailyMarketContextService:
     ) -> None:
         self.db = db_manager or DatabaseManager.get_instance()
         self._today_fn = today_fn or date.today
+        self._cn_today_fn = today_fn or (lambda: datetime.now(CST).date())
         self._cache: Dict[Tuple[Any, ...], DailyMarketContext] = {}
         self._lock = threading.Lock()
 
@@ -122,7 +124,22 @@ class DailyMarketContextService:
                 region,
             )
             return None
-        context_date = target_date or self._today_fn()
+        today = self._cn_today_fn() if normalized_region == "cn" else self._today_fn()
+        context_date = target_date or today
+        if normalized_region == "cn" and target_date is not None:
+            from src.core.trading_calendar import get_trading_dates
+
+            # The pipeline supplies an exchange session. An ad-hoc report
+            # created on a holiday cannot stand in for one, even on a cache hit.
+            if context_date > today:
+                return None
+            sessions = get_trading_dates("cn", context_date, context_date)
+            if sessions is None or len(sessions) != 1:
+                return None
+            # A live overview includes today's news. It cannot fill a missing
+            # historical context, including on a weekend or a forced refresh.
+            if context_date < today:
+                allow_generate = False
         report_language = normalize_report_language(getattr(config, "report_language", "zh"))
         cache_key = self._cache_key(
             context_date=context_date,
@@ -248,7 +265,7 @@ class DailyMarketContextService:
         try:
             history_days = _history_lookup_days(
                 target_date=target_date,
-                today=self._today_fn(),
+                today=self._cn_today_fn() if region == "cn" else self._today_fn(),
             )
             records = self.db.get_analysis_history(
                 code=MARKET_REVIEW_HISTORY_CODE,
@@ -611,6 +628,8 @@ class DailyMarketContextService:
     ) -> Optional[DailyMarketContext]:
         normalized_region = _normalize_region(region)
         scoped_payload = _payload_for_region(payload, normalized_region)
+        if is_backfill(payload, query_id) or is_backfill(scoped_payload):
+            return None
         summary = _extract_summary(scoped_payload, fallback_summary)
         if not summary:
             return None
@@ -829,6 +848,17 @@ def _record_matches_target_date(
     require_query_id_match: bool = False,
     report_language: str = "zh",
 ) -> bool:
+    if region == "cn":
+        scoped = _payload_for_region(payload, region)
+        publication = scoped if "generated_at" in scoped else payload
+        # Legacy records without publication metadata retain their existing
+        # trade-date/query contract. A known later publication cannot be used.
+        if "generated_at" in publication:
+            try:
+                if not publication["generated_at"] or review_created_at(record, publication).date() != target_date:
+                    return False
+            except (ValueError, TypeError, OverflowError):
+                return False
     payload_date = _payload_trade_date(payload, region)
     language_matches = _record_report_language_matches(record, report_language)
     if payload_date is not None:
