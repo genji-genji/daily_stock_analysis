@@ -9,6 +9,29 @@ test.use({
   video: 'off', screenshot: 'off', trace: 'off',
 });
 
+test('portfolio shortcuts open the requested research panel without querying a fund', async ({page}) => {
+  const url = new URL('/portfolio', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const requests: string[] = [];
+  page.on('request', req => {
+    if (/fund-disclosure|scenario-prices/.test(req.url())) requests.push(req.url());
+  });
+  for (const [name,id] of [['基金披露对照','funds'],['持仓压力测试','scenarios']]) {
+    await page.goto(url.href);
+    const link=page.getByRole('link',{name,exact:true});
+    await expect(link).toBeVisible();
+    await link.click();
+    await expect(page).toHaveURL(url.origin + '/investment#' + id);
+    const panel=page.locator('details#'+id);
+    await expect(panel).toHaveJSProperty('open',true);
+    await expect(panel.locator('summary').first()).toBeInViewport();
+    await page.reload();
+    await expect(panel).toHaveJSProperty('open',true);
+    await expect(panel.locator('input').first()).toBeInViewport();
+  }
+  expect(requests).toEqual([]);
+});
+
 test('portfolio scenarios use code-only requests, invalidate edits and fit mobile', async ({ page }) => {
   const url = new URL('/investment', origin);
   expect(url.hostname).toBe('127.0.0.1');

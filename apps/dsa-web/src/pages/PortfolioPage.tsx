@@ -1,6 +1,6 @@
 import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Layers3, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, ArrowUpRight, Layers3, ShieldCheck } from 'lucide-react';
 import { Pie, PieChart, ResponsiveContainer, Tooltip, Legend, Cell } from 'recharts';
 import { decisionSignalsApi } from '../api/decisionSignals';
 import { portfolioApi } from '../api/portfolio';
@@ -1840,6 +1840,15 @@ const PortfolioPage: React.FC = () => {
           <p className="text-xs md:text-sm text-secondary">
             {text.description}
           </p>
+          <nav aria-label={t('layout.nav.investment')} className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-secondary">{t('layout.nav.investment')}</span>
+            <a href="/investment#funds" className="inline-flex items-center gap-1 rounded-lg border border-border bg-teal-500/10 px-3 py-2 font-medium text-foreground hover:bg-teal-500/20">
+              {language === 'en' ? 'Fund disclosures' : '基金披露对照'}<ArrowUpRight size={15} aria-hidden="true"/>
+            </a>
+            <a href="/investment#scenarios" className="inline-flex items-center gap-1 rounded-lg border border-border px-3 py-2 font-medium text-foreground hover:bg-teal-500/10">
+              {language === 'en' ? 'Portfolio stress test' : '持仓压力测试'}<ArrowUpRight size={15} aria-hidden="true"/>
+            </a>
+          </nav>
         </div>
         {hasAccounts ? (
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { portfolioApi } from '../api/portfolio';
 import { screeningApi } from '../api/screening';
 import { stocksApi } from '../api/stocks';
@@ -72,6 +72,15 @@ export default function InvestmentPage() {
   const [version, refresh] = useState(1);
   const [review, setReview] = useState<RiskReview>();
   const [study, setStudy] = useState<ScenarioStudy>();
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash !== '#funds' && hash !== '#scenarios') return;
+    const panel = document.getElementById(hash.slice(1));
+    if (panel instanceof HTMLDetailsElement) {
+      panel.open = true;
+      panel.scrollIntoView?.({block: 'start'});
+    }
+  }, [hash]);
   const [query, setQuery] = useState('quality_value:history:1');
   const [symbol, select] = useState('');
   const [lookup, retry] = useState(0);

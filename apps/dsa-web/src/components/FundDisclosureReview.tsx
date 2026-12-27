@@ -79,7 +79,7 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
   const recent = study && codes.every(code => study.p.codes.slice(0,2).includes(code)) ? study.r : null;
   return <section aria-label={t('基金披露对照','Fund disclosures')}
     className="mt-3 min-w-0 space-y-2 border-t border-border pt-3 text-sm [overflow-wrap:anywhere]">
-    <details className="space-y-3">
+    <details id="funds" className="scroll-mt-4 space-y-3">
       <summary className="cursor-pointer font-semibold">{t('基金披露对照 · 重仓股、行业与基准','Fund disclosures · Holdings, industries and benchmarks')}</summary>
       <p>{t('按需分别查询两个公开代码。支持披露完整前十只沪深股票的基金。持仓日和档案查询日不同，最近一期持仓可能已变动。',
         'Queries public codes separately. Requires ten disclosed Shanghai or Shenzhen stocks. Holdings may have changed since the reporting period.')}</p>
