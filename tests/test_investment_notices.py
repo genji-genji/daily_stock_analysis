@@ -25,3 +25,9 @@ class NoticeTest(unittest.TestCase):
             self.parse([], 3)
         with self.assertRaises(ValueError):
             self.parse([{}])
+
+    def test_capital_changes_and_dividends_are_reviewable_even_when_they_are_not_warnings(self):
+        for title in ("向特定对象发行股票", "定向增发", "年度权益分派", "中期分红派息"):
+            result = self.parse([dict(codes=[dict(stock_code="000001")], notice_date="2025-12-30",
+                                      title=title, art_code="AN2025123000001")])
+            self.assertEqual(len(result["items"][0]["keywords"]), 1)

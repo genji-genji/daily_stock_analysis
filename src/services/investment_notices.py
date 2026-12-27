@@ -6,7 +6,10 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 
 
-KEYWORDS = ("风险提示", "立案", "处罚", "诉讼", "仲裁", "减持", "质押", "冻结", "违约", "退市", "亏损", "减值", "问询")
+KEYWORDS = (
+    "风险提示", "立案", "处罚", "诉讼", "仲裁", "减持", "质押", "冻结", "违约", "退市", "亏损", "减值", "问询",
+    "向特定对象发行", "增发", "权益分派", "分红派息",
+)
 
 
 def parse_notices(payload: dict, code: str, today: date) -> dict:

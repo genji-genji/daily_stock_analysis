@@ -50,7 +50,7 @@ def regression():
     checks = {}
     for pattern in (
         "test_review_audit.py", "test_investment_notices.py", "test_stock_history_metadata.py",
-        "test_scenario_prices.py",
+        "test_scenario_prices.py", "test_fund_disclosure.py",
     ):
         checks[pattern] = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern],
@@ -59,6 +59,7 @@ def regression():
     checks["web"] = subprocess.run([
         "node", "node_modules/vitest/vitest.mjs", "run", "src/utils/decisionReview.test.ts",
         "src/utils/portfolioScenarios.test.ts", "src/utils/riskReview.test.ts",
+        "src/utils/fundComparison.test.ts",
         "src/pages/__tests__/InvestmentPage.test.tsx", "src/components/layout/__tests__/SidebarNav.test.tsx",
     ], cwd=web, stdout=sys.stderr).returncode == 0
     return checks

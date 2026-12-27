@@ -6,8 +6,9 @@ import { stocksApi } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
 import ReviewQuality from '../components/ReviewQuality';
-import PortfolioScenarios from '../components/PortfolioScenarios';
+import PortfolioScenarios, { type ScenarioStudy } from '../components/PortfolioScenarios';
 import { RiskReadout } from '../components/RiskReviewPanel';
+import FundDisclosureReview from '../components/FundDisclosureReview';
 import type { RiskReview } from '../utils/riskReview';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
@@ -70,6 +71,7 @@ export default function InvestmentPage() {
   const t = (zh: string, en: string) => language === 'en' ? en : zh;
   const [version, refresh] = useState(1);
   const [review, setReview] = useState<RiskReview>();
+  const [study, setStudy] = useState<ScenarioStudy>();
   const [query, setQuery] = useState('quality_value:history:1');
   const [symbol, select] = useState('');
   const [lookup, retry] = useState(0);
@@ -170,7 +172,7 @@ export default function InvestmentPage() {
     {practice && <HistoryPractice initialCode={symbol} />}
     <div hidden={practice} className="space-y-5">
     <ReviewQuality />
-    <PortfolioScenarios today={today} review={review} onReview={setReview} />
+    <PortfolioScenarios today={today} review={review} onReview={setReview} report={study} setReport={setStudy}/>
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>
@@ -181,6 +183,8 @@ export default function InvestmentPage() {
         <span className={muted}>{today} · {t('上海时间','Shanghai')}</span>
       </div>
       <MarketContext today={today} />
+      <FundDisclosureReview key={review?.origin.codes.join('-') ?? 'manual'}
+        origin={review?.origin} today={today} brief={brief} study={study}/>
       {brief && <div className="mt-3 space-y-2 text-sm">
         {review && <div className="rounded-xl border border-border p-3">
           <RiskReadout review={review} today={today}/>
@@ -189,9 +193,13 @@ export default function InvestmentPage() {
             if (panel) panel.open = true;
             document.getElementById('risk-review')?.scrollIntoView();
           }}>{t('检查本机快照与出入金','Review local snapshot and cash flows')}</button>
+          <p className="mt-2 border-t border-border pt-2">{t('快照个股','Snapshot stock')} · {review.origin.codes[2]}</p>
+          <p className={muted}>{t('增发可能改变每股指标，分红需核对登记日和到账记录。标题匹配不代表利好或利空。',
+            'Issuance may change per-share metrics. Check dividend record dates and receipts. Title matches do not imply direction.')}</p>
+          <NoticeReview key={review.origin.codes[2]} code={review.origin.codes[2]}/>
         </div>}
-        <p className={muted}>{t('按当前页面快照汇总，未核实交易日和收盘状态，未含市场新闻及公告。',
-          'Current page snapshots only. Session and closing status unverified. News and disclosures excluded.')}</p>
+        <p className={muted}>{t('按当前页面快照汇总，未核实交易日和收盘状态。市场新闻未接入，公告需单独查询。',
+          'Page snapshots only. Session and close unverified. Market news excluded. Check notices on demand.')}</p>
         {brief === 'pre' ? <>
           <h3>{t('开盘前核对失效条件','Review invalidation conditions')}</h3>
           {!notes ? unavailable : !due.length ? t('本地没有到期记录','No local reviews due') :

@@ -9,6 +9,7 @@ import {
 
 type Translate = (zh: string, en: string) => string;
 type Report = ReturnType<typeof comparePortfolio>;
+export interface ScenarioStudy {r: Report; p: Portfolio}
 const button = 'rounded-lg border border-border px-3 py-2 font-medium hover:bg-teal-500/10 disabled:opacity-60';
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-border bg-background px-2 py-2 text-foreground';
 const pct = (v: number) => (v * 100).toFixed(2) + '%';
@@ -116,13 +117,13 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
 
 const blank = ['', '', '', '', '', '', '', '', '', '', '5', '0'];
 
-export default function PortfolioScenarios({review, onReview, today}: {
+export default function PortfolioScenarios({review, onReview, today, report, setReport}: {
   review?: RiskReview; onReview: (review?: RiskReview) => void; today: string;
+  report?: ScenarioStudy; setReport: (value?: ScenarioStudy) => void;
 }) {
   const { language } = useUiLanguage();
   const t: Translate = (zh, en) => language === 'en' ? en : zh;
   const [fields, setFields] = useState(blank);
-  const [report, setReport] = useState<{r: Report; p: Portfolio}>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   function edit(next: string[]) {

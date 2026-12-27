@@ -621,6 +621,19 @@ def investment_notices(stock_code: str):
         raise HTTPException(status_code=503, detail="Disclosure feed unavailable") from exc
 
 
+@router.get("/{stock_code}/fund-disclosure")
+def fund_disclosure(stock_code: str):
+    """Return one public fund's disclosed stocks and dated industry breakdown."""
+    if not re.fullmatch(r"[0-9]{6}", stock_code):
+        raise HTTPException(status_code=422, detail="Expected a six-digit fund code")
+    from src.services.fund_disclosure import get_fund_disclosure
+
+    try:
+        return get_fund_disclosure(stock_code)
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not verify the fund disclosure") from exc
+
+
 @router.get("/{stock_code}/scenario-prices")
 def scenario_prices(stock_code: str, kind: str):
     """Return one public series for client-side comparisons."""

@@ -107,6 +107,101 @@ test('local risk review excludes external flows and keeps simulations separate',
   expect(queries).toEqual([]);
 });
 
+test('fund disclosures compare only matching quarters and keep asset values local', async ({page}) => {
+  const url = new URL('/investment', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const seen:string[] = [];
+  let mode = 'matched';
+  await page.route('**/fund-disclosure', async route => {
+    const req = route.request();
+    const path = new URL(req.url());
+    const code = path.pathname.split('/').at(-2);
+    const second = code === '222222';
+    expect(req.postData()).toBeNull();
+    expect(req.method()).toBe('GET');
+    expect(path.search).toBe('');
+    seen.push(path.pathname);
+    if (second && mode === 'error') return route.fulfill({status:503,json:{}});
+    await route.fulfill({json:{
+      code, name:second ? '示例乙' : '示例甲', period:second && mode === 'different' ? '2024-06-30' : '2024-09-30',
+      checked:'2024-11-15T11:30:00+08:00', total:10,
+      stocks:Array.from({length:10},(_,i)=>({code:String((second?600020:600010)+i), name:'例'+i, weight:1})),
+      profile:{benchmark:'样本比较指数', dividends:'示例分红'}, teams:null,
+      industries:[{code:'X',name:'甲类',weight:second?40:65}],
+    }});
+  });
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  const box = page.getByRole('region',{name:'基金披露对照'});
+  const compare = box.getByRole('button',{name:'核对两只基金'});
+  await box.locator('summary').first().click();
+  await box.getByLabel('第一只公开基金').fill('111111');
+  await box.getByLabel('第二只公开基金').fill('222222');
+  expect(seen).toHaveLength(0);
+  await compare.click();
+  await expect(box.getByText(/前十共同股票 0/)).toBeVisible();
+  await expect(box.getByText(/按快照市值估算/)).toHaveCount(0);
+  expect(seen.sort()).toEqual(['111111','222222'].map(c => '/api/v1/stocks/' + c + '/fund-disclosure'));
+  mode = 'different';
+  await compare.click();
+  await expect(box.getByText(/持仓日期不同/)).toBeVisible();
+  await expect(box.getByText(/前十共同股票/)).toHaveCount(0);
+  mode = 'error';
+  await compare.click();
+  await expect(box.getByRole('alert')).toBeVisible();
+  await expect(box.getByText(/示例甲/)).toBeVisible();
+  await box.getByLabel('第二只公开基金').fill('333333');
+  await expect(box.getByText(/示例甲/)).toHaveCount(0);
+  mode = 'matched';
+  const panel = page.locator('#scenarios');
+  await panel.locator('summary').first().click();
+  await panel.locator('input[type=file]').setInputFiles({
+    name:'example.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify({
+      positions:[{type:'fund',code:'111111',value:120},{type:'fund',code:'222222',value:180},
+        {type:'stock',code:'600011',value:40}], cash:60, additional_investment_loss_tolerance:50,
+    })),
+  });
+  await expect(page.locator('#risk-review')).toBeVisible();
+  expect(seen).toHaveLength(6);
+  await box.locator('summary').first().click();
+  await compare.click();
+  await expect(box.getByText(/按快照市值估算.*37.50%/)).toBeVisible();
+  await expect(box.getByText(/快照个股.*示例甲/)).toBeVisible();
+  await page.route('**/scenario-prices?*', async route => {
+    const path = new URL(route.request().url());
+    const code = path.pathname.split('/').at(-2);
+    const dates = Array.from({length:600},(_,i)=>new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10));
+    const prices = dates.map((_,i)=>10 + i%3);
+    await route.fulfill({json:{code,kind:path.searchParams.get('kind'),dates,prices,name:'示例',source:'fixture'}});
+  });
+  await panel.getByRole('button',{name:'比较四种方案'}).click();
+  await expect(box.getByText(/日收益相关系数.*1.000/)).toBeVisible();
+  await panel.getByLabel('基金一代码').fill('333333');
+  await expect(box.getByText(/日收益相关系数.*1.000/)).toHaveCount(0);
+  await box.getByText('查看前十大股票').first().click();
+  await expect(box.getByText('600011 · 例1')).toBeVisible();
+  await box.locator('summary').first().click();
+  await page.getByText('盘前简报',{exact:true}).click();
+  await expect(box.getByText(/开盘前检查/)).toBeVisible();
+  await page.getByText('盘后简报',{exact:true}).click();
+  await expect(box.getByText(/收盘后把近期/)).toBeVisible();
+  const brief = page.getByRole('region',{name:'站内简报'});
+  await page.route('**/investment-notices',async route=>{
+    const req = route.request();
+    expect(req.url()).toBe(url.origin + '/api/v1/stocks/600011/investment-notices');
+    expect(req.postData()).toBeNull();
+    await route.fulfill({json:{code:'600011',as_of:'2025-01-08',partial:false,more:false,
+      items:[{date:'2025-01-07',title:'示例增发',keywords:['增发'],url:'https://example.org/notice'}]}});
+  });
+  await brief.getByRole('button',{name:'复核近期公告'}).click();
+  await expect(brief.getByRole('link',{name:/示例增发/})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await panel.getByText('清空本页快照和模拟输入').click();
+  await expect(box.getByText(/按快照市值估算/)).toHaveCount(0);
+  await expect(brief.getByRole('link',{name:/示例增发/})).toHaveCount(0);
+  expect(seen).toHaveLength(8);
+});
+
 test('mobile candidate to disclosures, local note and due review', async ({ page }) => {
   test.setTimeout(120000);
   const url = new URL('/investment', origin);
