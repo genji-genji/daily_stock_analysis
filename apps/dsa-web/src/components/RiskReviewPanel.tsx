@@ -1,5 +1,5 @@
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { reviewRisk, type RiskReview } from '../utils/riskReview';
+import { keepReading, reopenReading, reviewRisk, type RiskReview } from '../utils/riskReview';
 
 type Props = { review: RiskReview; today: string };
 const yuan = (v: number) => '¥' + v.toLocaleString('en-US', {maximumFractionDigits: 2});
@@ -45,7 +45,8 @@ export function SnapshotStress({review,today}: Props) {
 export function RiskReadout({review, today}: Props) {
   const {language} = useUiLanguage();
   const t = (zh: string, en: string) => language === 'en' ? en : zh;
-  const {assessment, expired, end, coverage, reserveBalance, levelsValid} = reviewRisk(review, today);
+  const {assessment, asOf, expired, start, end, coverage, reserveBalance, levelsValid,
+    points, firstHit, worst, issue} = reviewRisk(review, today);
   return <div className="space-y-1 text-sm tabular-nums">
     <p>{t('本机原始快照 · 现金可覆盖','Local baseline · Cash covers')}
       {' '}{coverage === null ? '—' : coverage.toFixed(1)} {t('个月必要支出','months of essentials')}
@@ -53,10 +54,11 @@ export function RiskReadout({review, today}: Props) {
         (reserveBalance < 0 ? t('储备缺口 ','Reserve gap ') : t('扣除参考储备后 ','After reserve ')) +
           yuan(Math.abs(reserveBalance))}</p>
     <p>{t('原始新增亏损参考线','Original additional loss limit')} {yuan(review.origin.limit)}
-      {' · '}{end ? review.start + ' — ' + end : t('起止日期待核实','Period unverified')}</p>
-    {end && review.asOf && (review.asOf <= review.start || review.asOf > end || review.asOf > today) &&
-      <p>{t('复核日须晚于起点，且不晚于周期末和上海今天。',
-        'Review date must follow the start and be no later than period end or today in Shanghai.')}</p>}
+      {' · '}{end ? start + ' — ' + end : t('起止日期待核实','Period unverified')}</p>
+    {issue === 'date' && <p role="alert">{t('复核日须晚于起点和上次复核日，且不晚于周期末和上海今天。',
+      'Choose a date after the start and last reading, no later than the period end or today in Shanghai.')}</p>}
+    {issue === 'flows' && <p role="alert">{t('累计流入、累计流出都不能比上次少。请核对从原始起点算起的两项总额。',
+      'Neither cumulative flow can decrease. Check both totals from the original start.')}</p>}
     {expired && <p className="font-medium">{t('原周期已结束，仅供回看，未自动续期。',
       'The original period ended. Historical only, with no automatic reset.')}</p>}
     {!levelsValid && <p>{t('提醒档位无效，请填不高于参考线的正数。原参考线仍有效。',
@@ -64,11 +66,22 @@ export function RiskReadout({review, today}: Props) {
     {!assessment ? <p>{t('剩余风险预算待核实。需要起点、周期、周期内复核日、总资产和两项实际出入金。',
       'Remaining budget unverified. Check start, horizon, review date, total assets and both cash flows.')}</p> :
       <div className={assessment.reached || assessment.alert ? 'font-medium text-amber-600' : ''}>
-        <p>{t('按填报值估算','Estimate as reported')} · {review.asOf} · {t('新增投资损益','Investment P/L')}
+        <p>{t('按填报值估算','Estimate as reported')} · {asOf} · {t('新增投资损益','Investment P/L')}
           {' '}{yuan(assessment.pnl)} · {t('剩余风险预算','Remaining budget')} {yuan(assessment.remaining)}</p>
         {assessment.reached ? <p>{t('已触及参考线 · 超出','Limit reached · Excess')} {yuan(assessment.excess)}</p> :
           assessment.alert !== null && <p>{t('已触及提醒档位','Alert level reached')} {yuan(assessment.alert)}</p>}
       </div>}
+    {review.history.length > 0 && points.length > 0 && <div className="mt-2 space-y-1 border-t border-border pt-2">
+      <p>{t('有效复核次数','Valid readings')} {points.length} · {t('相对起点最大新增亏损','Worst loss from start')}
+        {' '}<strong>{yuan(worst ? -worst.assessment.pnl : 0)}</strong>{worst && ' · ' + worst.asOf}</p>
+      {firstHit && <p className="border-l-2 border-amber-500 pl-2 font-medium">
+        {t('首次记录到触线','First observed limit hit')} {firstHit.asOf} · {t('当时新增亏损','Loss then')} {yuan(-firstHit.assessment.pnl)}
+        {assessment && !assessment.reached && t('。本次已回到线内，仍需复核此前触线原因。',
+          '. The latest reading is within the limit. Review what caused the earlier hit.')}
+      </p>}
+      <p className="text-xs text-muted-foreground">{t('只比较已填完整的日期。两次复核之间可能有更大亏损。',
+        'Only complete readings are compared. Losses between readings may have been larger.')}</p>
+    </div>}
   </div>;
 }
 
@@ -79,13 +92,13 @@ export default function RiskReviewPanel({review, today, onChange}: Props & {onCh
   const items: [string, number][] = [
     [t('基金合计','Funds'), s.funds], [t('个股','Stock'), s.stock], [t('现金','Cash'), s.cash],
   ];
-  function field(key: Exclude<keyof RiskReview, 'origin'>, label: string) {
+  function field(key: Exclude<keyof RiskReview, 'origin' | 'history'>, label: string) {
     const date = key === 'start' || key === 'asOf';
     return <label className="block min-w-0">{label}
       <input className="mt-1 w-full min-w-0 rounded-lg border border-border bg-background p-2 text-foreground"
         autoComplete="off" type={date ? 'date' : 'text'} max={date ? today : undefined}
         inputMode={date || key === 'levels' ? undefined : 'decimal'}
-        readOnly={key === 'start' && !!review.origin.date}
+        readOnly={key === 'start' && (!!review.origin.date || review.history.length > 0)}
         value={review[key]} onChange={e => onChange({...review, [key]: e.target.value})}/>
     </label>;
   }
@@ -105,20 +118,37 @@ export default function RiskReviewPanel({review, today, onChange}: Props & {onCh
     </div>
     <details className="space-y-2">
       <summary className="cursor-pointer font-medium">{t('复核新增亏损与剩余预算','Review additional loss and remaining budget')}</summary>
-      <p>{t('只填同一资产范围的实际记录。收入、消费、外部转入和转出计入出入金，无则明确填 0。内部买卖、分红留在账户及交易费均不作出入金。',
-        'Use the same asset scope. Include pay, spending and external transfers. Enter 0 for none. Exclude internal trades, retained dividends and fees from flows.')}</p>
-      <p>{review.origin.date || t('起始估值日未知，请查原始记录后填写。','Unknown start date. Check the original statement.')}
+      <p>{t('每次都从原始快照日算起，分别填累计实际流入和累计实际流出。收入、消费和外部转账按实际发生额填写，无则填 0。内部买卖、留在账户的分红和交易费不作出入金。',
+        'Enter cumulative inflows and outflows from the original date each time. Include actual pay, spending and external transfers. Enter 0 for none. Exclude internal trades, retained dividends and fees from flows.')}</p>
+      <p>{s.start || t('起始估值日未知，请查原始记录后填写。','Unknown start date. Check the original statement.')}
         {' · '}{review.origin.months ? review.origin.months + t(' 个月',' months') :
           t('缺少快照周期，请核实原文件。','Missing horizon. Check the original file.')}</p>
       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
         {field('start', t('原始快照估值日','Starting valuation date'))}
         {field('asOf', t('复核估值日','Review date'))}
         {field('total', t('复核总资产（含现金，元）','Review total including cash (CNY)'))}
-        {field('inflow', t('期间实际流入（元）','Actual inflows (CNY)'))}
-        {field('outflow', t('期间实际流出（元）','Actual outflows (CNY)'))}
+        {field('inflow', t('累计实际流入（元）','Cumulative inflows (CNY)'))}
+        {field('outflow', t('累计实际流出（元）','Cumulative outflows (CNY)'))}
       </div>
-      <p>{t('新增投资损益 = 复核总资产 − 原始总资产 − 实际流入 + 实际流出。旧亏损已在起点市值中。只扣除相对起点的净亏损，盈利不提高预算。两次估值无法识别期间是否曾经超限。',
-        'Investment P/L = end assets − starting assets − inflows + outflows. Prior losses are already reflected. Only net loss uses the budget. Gains do not raise it. Two readings cannot detect interim breaches.')}</p>
+      <p>{t('新增投资损益 = 复核总资产 − 原始总资产 − 累计流入 + 累计流出。旧亏损已在起点市值中。只扣除相对起点的净亏损，盈利不提高预算。',
+        'Investment P/L = end assets − starting assets − cumulative inflows + cumulative outflows. Prior losses are already reflected. Only net loss uses the budget. Gains do not raise it.')}</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+          disabled={!s.draft || !s.assessment} onClick={() => onChange(keepReading(review,today))}>
+          {t('暂存本次，继续复核','Keep reading and continue')}</button>
+        {review.history.length > 0 && <button type="button" disabled={s.draft}
+          className="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+          onClick={() => onChange(reopenReading(review))}>{t('重新编辑上次复核','Edit last reading')}</button>}
+      </div>
+      <p className="text-xs text-muted-foreground">{t('暂存后锁定起点，下一次请填更晚的日期。清空本次输入后可重新编辑上次复核。只在本页保留，刷新、离开或重新导入会清空。',
+        'Keeping a reading locks the start. Use a later date next. Clear the current inputs to edit the previous reading. Leaving, reloading or importing again clears these entries.')}</p>
+      {!!review.history.length && <ol className="max-h-52 space-y-1 overflow-auto text-sm tabular-nums">
+        {review.history.map((row,i) => <li key={row.asOf} className="rounded-lg bg-teal-500/10 p-2">
+          <p><strong>{row.asOf}</strong> · {t('总资产','Assets')} {yuan(Number(row.total))}
+            {s.points[i] && <> · {t('新增损益','P/L')} {yuan(s.points[i].assessment.pnl)}</>}</p>
+          <p>{t('累计流入','Inflows')} {yuan(Number(row.inflow))} · {t('累计流出','Outflows')} {yuan(Number(row.outflow))}</p>
+        </li>)}
+      </ol>}
     </details>
     <RiskReadout review={review} today={today}/>
   </section>;

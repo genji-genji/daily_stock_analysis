@@ -9,10 +9,13 @@ export function isEmptyLedger(p?: PortfolioSnapshotResponse | null) {
     p.taxTotal === 0 && p.feeTotal === 0;
 }
 
+const blankReading = () => ({asOf: '', total: '', inflow: '', outflow: ''});
+type Reading = ReturnType<typeof blankReading>;
+
 export function startReview(origin: Snapshot) {
   return {
     origin,
-    start: origin.date, asOf: '', total: '', inflow: '', outflow: '',
+    start: origin.date, ...blankReading(), history: [] as Reading[],
     expenses: origin.expenses?.toString() ?? '', reserve: origin.reserve?.toString() ?? '',
     levels: origin.alerts.join(', '),
   };
@@ -59,7 +62,6 @@ export function reviewRisk(r: RiskReview, today: string) {
   const thresholds = r.levels.trim() ? r.levels.split(/[,，]/).map(amount) : [];
   const levels = thresholds.every((x): x is number => x !== null && x > 0 && x <= limit)
     ? Array.from(new Set(thresholds)).sort((a,b) => a-b) : null;
-  const total = amount(r.total), inflow = amount(r.inflow), outflow = amount(r.outflow);
   // Equal percentage shocks from the original snapshot. They do not use
   // today's unconfirmed weights, simulated sales or a remaining loss budget.
   const decline = (exposed: number) => limit <= exposed ? limit / exposed : null;
@@ -68,19 +70,55 @@ export function reviewRisk(r: RiskReview, today: string) {
     baseline: baseline / 100, funds: funds / 100, stock: stock / 100, cash: cash / 100,
     coverage, reserveBalance, end, expired: !!end && end < today, levelsValid: levels !== null,
   };
-  if (!end || !validDate(r.asOf) || r.asOf <= start || r.asOf > today || r.asOf > end ||
-      total === null || inflow === null || outflow === null)
-    return {...snapshot, assessment: null};
+  // All readings refer to the same opening balance. Gross flows are cumulative
+  // since that date, so never add them across observations.
+  function assess(pnl: number) {
+    const loss = Math.max(0, -pnl);
+    const crossed = levels?.filter(v => v <= loss).at(-1);
+    return {
+      pnl: pnl / 100, remaining: Math.max(0, limit - loss) / 100,
+      excess: Math.max(0, loss - limit) / 100, reached: loss >= limit,
+      alert: crossed ? crossed / 100 : null,
+    };
+  }
+  const points: {asOf:string; assessment:ReturnType<typeof assess>}[] = [];
+  const draft = !!(r.asOf || r.total || r.inflow || r.outflow);
+  let previousIn = 0, previousOut = 0;
+  let issue: 'date' | 'flows' | 'incomplete' | null = null;
+  for (const row of draft ? [...r.history,r] : r.history) {
+    const total = amount(row.total), inflow = amount(row.inflow), outflow = amount(row.outflow);
+    if (!end || !row.asOf) { issue = 'incomplete'; break; }
+    if (!validDate(row.asOf) || row.asOf <= (points.at(-1)?.asOf ?? start) || row.asOf > today || row.asOf > end) {
+      issue = 'date';
+      break;
+    }
+    if (total === null || inflow === null || outflow === null) { issue = 'incomplete'; break; }
+    if (inflow < previousIn || outflow < previousOut) { issue = 'flows'; break; }
+    const pnl = (total - baseline) - (inflow - outflow);
+    if (!Number.isSafeInteger(pnl)) { issue = 'incomplete'; break; }
+    points.push({asOf:row.asOf, assessment:assess(pnl)});
+    previousIn = inflow;
+    previousOut = outflow;
+  }
+  const current = issue ? null : points.at(-1);
+  const firstHit = points.find(point => point.assessment.reached);
+  const worst = points.reduce<typeof firstHit>((lowest, point) =>
+    point.assessment.pnl < (lowest?.assessment.pnl ?? 0) ? point : lowest, undefined);
+  return {...snapshot, start, points, firstHit, worst, draft, issue,
+    assessment: current?.assessment ?? null, asOf:current?.asOf};
+}
 
-  // All assets, including cash. Transfers between pockets of this portfolio
-  // cancel out. Original acquisition losses and forecast wages never enter.
-  const pnl = total - baseline - inflow + outflow;
-  if (!Number.isSafeInteger(pnl)) return {...snapshot, assessment: null};
-  const loss = Math.max(0, -pnl);
-  const crossed = levels?.filter(v => v <= loss).at(-1);
-  return {...snapshot, assessment: {
-    pnl: pnl / 100, remaining: Math.max(0, limit - loss) / 100,
-    excess: Math.max(0, loss - limit) / 100, reached: loss >= limit,
-    alert: crossed ? crossed / 100 : null,
-  }};
+// Store only user-entered fields in page memory. Recompute alerts if the
+// editable levels change. Never infer a new date, zero flows or a new budget.
+export function keepReading(r: RiskReview, today: string): RiskReview {
+  const result = reviewRisk(r,today);
+  if (!result.draft || !result.assessment) return r;
+  const {asOf,total,inflow,outflow} = r;
+  return {...r, ...blankReading(), history:[...r.history, {asOf,total,inflow,outflow}]};
+}
+
+export function reopenReading(r: RiskReview): RiskReview {
+  const last = r.history.at(-1);
+  if (!last || r.asOf || r.total || r.inflow || r.outflow) return r;
+  return {...r, ...last, history:r.history.slice(0,-1)};
 }

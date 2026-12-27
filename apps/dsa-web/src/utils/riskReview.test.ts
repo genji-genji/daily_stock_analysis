@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSnapshot } from './portfolioScenarios';
-import { isEmptyLedger, reviewRisk, startReview } from './riskReview';
+import { isEmptyLedger, keepReading, reopenReading, reviewRisk, startReview } from './riskReview';
 
 const file = {
   positions: [
@@ -71,6 +71,61 @@ describe('local risk review', () => {
     expect(reviewRisk({...complete,total:'685'}, today).assessment).toMatchObject({reached:true, excess:0, remaining:0});
     expect(reviewRisk({...complete,total:'684.97'}, today).assessment).toMatchObject({reached:true, excess:0.03});
     expect(reviewRisk({...complete,total:'685.01'}, today).assessment).toMatchObject({alert:25, remaining:0.01});
+  });
+
+  it('keeps an earlier hit after recovery without adding cumulative flows twice', () => {
+    const hit = {...complete,asOf:'2024-02-02',total:'685'};
+    const first = keepReading(hit,today);
+    expect(first).toMatchObject({start:file.valuation_date,asOf:'',total:'',inflow:'',outflow:''});
+    expect(first.history).toHaveLength(1);
+    expect(keepReading(first,today)).toBe(first);
+    expect(reviewRisk(first,today)).toMatchObject({
+      asOf:hit.asOf,assessment:{pnl:-30,reached:true,remaining:0},firstHit:{asOf:hit.asOf},
+    });
+    const low = keepReading({...first,asOf:'2024-02-12',total:'689.98',inflow:'110',outflow:'40'},today);
+    const recovered = {...low,asOf:today,total:'747',inflow:'150',outflow:'45'};
+    const report = reviewRisk(recovered,today);
+    expect(report.points.map(p => p.assessment.pnl)).toEqual([-30,-30.02,-8]);
+    expect(report).toMatchObject({
+      assessment:{reached:false,remaining:22,alert:null},firstHit:{asOf:hit.asOf},
+      worst:{asOf:'2024-02-12',assessment:{excess:0.02}},end:'2024-02-29',
+    });
+    const archived = reviewRisk(keepReading(recovered,today),'2024-03-10');
+    expect(archived.expired).toBe(true);
+    expect(archived.points).toEqual(report.points);
+    expect(archived.firstHit).toEqual(report.firstHit);
+  });
+
+  it('never substitutes the previous remaining budget for a partial or inconsistent new reading', () => {
+    const saved = keepReading({...complete,total:'685'},today);
+    const next = {...saved,asOf:today,total:'720',inflow:'100',outflow:'35'};
+    for (const [change,issue] of [
+      [{asOf:complete.asOf},'date'], [{asOf:'2024-02-01'},'date'], [{asOf:'2024-03-01'},'date'],
+      [{inflow:'99.99'},'flows'], [{outflow:'34.99'},'flows'], [{outflow:''},'incomplete'],
+      [{total:'1.234'},'incomplete'], [{inflow:''},'incomplete'],
+    ] as const) {
+      const invalid = {...next,...change};
+      expect(keepReading(invalid,today)).toBe(invalid);
+      expect(reopenReading(invalid)).toBe(invalid);
+      expect(reviewRisk(invalid,today)).toMatchObject({
+        issue,assessment:null,firstHit:{asOf:complete.asOf},worst:{assessment:{pnl:-30}},
+      });
+    }
+    expect(reviewRisk(next,today)).toMatchObject({assessment:{pnl:5,remaining:30},firstHit:{asOf:complete.asOf}});
+  });
+
+  it('edits only the last checkpoint and re-evaluates thresholds without changing the original limit', () => {
+    const saved = keepReading(complete,today);
+    expect(reopenReading(saved)).toEqual(complete);
+    expect(saved.history).toHaveLength(1);
+    expect(reopenReading(complete)).toBe(complete);
+    const corrected = {...reopenReading(saved),total:'730'};
+    expect(reviewRisk(corrected,today)).toMatchObject({worst:undefined,firstHit:undefined});
+    expect(reviewRisk({...saved,levels:'5,10'},today).assessment?.alert).toBe(10);
+    expect(reviewRisk({...saved,levels:'35'},today)).toMatchObject({
+      levelsValid:false,assessment:{alert:null,remaining:15},
+    });
+    expect(startReview(snapshot).history).toEqual([]);
   });
 
   it('clamps month ends, rejects dates outside the period and never restarts an expired window', () => {

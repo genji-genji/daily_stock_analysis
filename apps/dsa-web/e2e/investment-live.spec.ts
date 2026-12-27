@@ -345,6 +345,82 @@ test('local risk review excludes external flows and keeps simulations separate',
   expect(queries).toEqual([]);
 });
 
+test('dated risk readings retain prior hits after recovery without writing to the ledger or storage', async ({page})=>{
+  const url=new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  const panel=page.locator('#scenarios');
+  const risk=page.locator('#risk-review');
+  const brief=page.getByRole('region',{name:'站内简报'});
+  await panel.locator('summary').first().click();
+  const changes:string[]=[];
+  page.on('request',req=>{
+    if(req.method()!=='GET' || req.url().includes('scenario-prices')) changes.push(req.method());
+  });
+  const storage=()=>page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+  const before=await storage();
+  const fixture={positions:[
+    {type:'fund',code:'000011',value:300},{type:'fund',code:'000012',value:150},
+    {type:'stock',code:'600001',value:100},
+  ],cash:150,additional_investment_loss_tolerance:70,stress_horizon_months:1};
+  const upload=()=>panel.locator('input[type=file]').setInputFiles({
+    name:'sample.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(fixture)),
+  });
+  await upload();
+  await risk.locator('summary').click();
+  const start=risk.getByLabel('原始快照估值日');
+  const date=risk.getByLabel('复核估值日');
+  const total=risk.getByLabel(/复核总资产/);
+  const inflow=risk.getByLabel(/累计实际流入/);
+  const outflow=risk.getByLabel(/累计实际流出/);
+  const keep=risk.getByRole('button',{name:'暂存本次，继续复核'});
+  const reopen=risk.getByRole('button',{name:'重新编辑上次复核'});
+  await expect(keep).toBeDisabled();
+  await start.fill('2024-01-31');
+  await date.fill('2024-02-08');
+  await total.fill('640');
+  await inflow.fill('30');
+  await outflow.fill('10');
+  await keep.click();
+  await expect(start).toHaveJSProperty('readOnly',true);
+  for(const field of [date,total,inflow,outflow]) await expect(field).toHaveValue('');
+  await expect(keep).toBeDisabled();
+  await expect(risk.getByText(/首次记录到触线 2024-02-08.*¥80/)).toBeVisible();
+  await date.fill('2024-02-08');
+  await expect(risk.getByText(/复核日须晚于/)).toBeVisible();
+  await date.fill('2024-02-29');
+  await total.fill('730');
+  await inflow.fill('20');
+  await outflow.fill('20');
+  await expect(risk.getByText(/累计流出都不能比上次少/)).toBeVisible();
+  await expect(reopen).toBeDisabled();
+  await expect(risk.getByText(/剩余风险预算待核实/)).toBeVisible();
+  await inflow.fill('60');
+  await expect(risk.getByText(/新增投资损益 ¥-10.*剩余风险预算 ¥60/)).toBeVisible();
+  await expect(risk.getByText(/有效复核次数 2.*最大新增亏损 ¥80/)).toBeVisible();
+  await keep.click();
+  await panel.getByLabel('亏损参考线（元）').fill('900');
+  for(const name of ['盘前简报','盘后简报']) {
+    await brief.getByText(name,{exact:true}).click();
+    await expect(brief.getByText(/本次已回到线内/)).toBeVisible();
+    await expect(brief.getByText(/2024-02-29.*剩余风险预算 ¥60/)).toBeVisible();
+  }
+  await reopen.click();
+  await expect(date).toHaveValue('2024-02-29');
+  await total.fill('620');
+  await expect(brief.getByText(/最大新增亏损 ¥120.*2024-02-29/)).toBeVisible();
+  await expect(brief.getByText(/本次已回到线内/)).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(await storage()).toEqual(before);
+  expect(changes).toEqual([]);
+  await upload();
+  await expect(risk.getByText(/首次记录到触线/)).toHaveCount(0);
+  await expect(start).toHaveValue('');
+  await expect(start).toHaveJSProperty('readOnly',false);
+  await expect(brief.getByText(/有效复核次数/)).toHaveCount(0);
+});
+
 test('NAV review distinguishes cost from peaks, handles partial data and resets on edits', async ({page}) => {
   const url = new URL('/investment#funds',origin);
   expect(url.hostname).toBe('127.0.0.1');
