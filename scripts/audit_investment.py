@@ -50,7 +50,7 @@ def regression():
     checks = {}
     for pattern in (
         "test_review_audit.py", "test_investment_notices.py", "test_stock_history_metadata.py",
-        "test_scenario_prices.py", "test_fund_disclosure.py",
+        "test_scenario_prices.py", "test_fund_disclosure.py", "test_local_baseline.py",
     ):
         checks[pattern] = subprocess.run(
             [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-p", pattern],

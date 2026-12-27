@@ -25,6 +25,7 @@ export function checkPortfolio(p: Portfolio) {
 }
 
 export interface Snapshot extends Portfolio {
+  labels: {name:string; returnPct:number|null; profit:number|null}[];
   date: string;
   months: number | null;
   expenses: number | null;
@@ -40,6 +41,11 @@ export function readSnapshot(raw: string): Snapshot {
       positions.some((row, i) => row.type !== (i === 2 ? 'stock' : 'fund')))
     throw new Error('Unexpected positions or currency');
   const result: Snapshot = { codes: positions.map(r => r.code), values: positions.map(r => r.value),
+    labels: positions.map(row => ({
+      name: typeof row.name === 'string' ? row.name.trim() : '',
+      returnPct: Number.isFinite(row.holding_return_pct) ? row.holding_return_pct : null,
+      profit: Number.isFinite(row.holding_profit) ? row.holding_profit : null,
+    })),
     cash: data.cash, limit: data.additional_investment_loss_tolerance,
     date: data.valuation_date ?? '', months: data.stress_horizon_months ?? null,
     expenses: data.monthly_essential_expenses ?? null, reserve: data.illustrative_reserve_months ?? null,

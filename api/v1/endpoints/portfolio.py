@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
 from api.v1.errors import api_error
@@ -48,6 +49,36 @@ from src.services.portfolio_service import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
+
+@router.get("/local-baseline", include_in_schema=False)
+def local_baseline(request: Request):
+    """Only an explicitly configured single-user loopback preview can serve this file."""
+    headers = {"Cache-Control": "private, no-store", "Cross-Origin-Resource-Policy": "same-origin"}
+    path = getattr(request.app.state, "local_baseline_path", None)
+    if path is None:
+        return Response(status_code=204, headers=headers)
+    server = request.scope.get("server")
+    if not server or server[0] != "127.0.0.1" or not request.client or request.client.host != "127.0.0.1":
+        return Response(status_code=403, headers=headers)
+    host = f"127.0.0.1:{server[1]}"
+    if (request.headers.get("host") != host or request.headers.get("sec-fetch-site") != "same-origin"
+            or request.headers.get("x-desk-view") != "baseline"
+            or request.headers.get("origin", "http://" + host) != "http://" + host
+            or request.query_params):
+        return Response(status_code=403, headers=headers)
+    try:
+        # No request-controlled path, and no income, debt or unrelated personal metadata.
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        keys = ("currency", "valuation_date", "total_savings", "cash", "monthly_essential_expenses",
+                "additional_investment_loss_tolerance", "stress_horizon_months", "illustrative_reserve_months",
+                "illustrative_warning_levels")
+        fields = ("type", "code", "name", "value", "holding_return_pct", "holding_profit")
+        result = {key: data[key] for key in keys if key in data}
+        result["positions"] = [{key: row[key] for key in fields if key in row} for row in data["positions"]]
+        return JSONResponse(result, headers=headers)
+    except (OSError, KeyError, ValueError, TypeError):
+        return Response(status_code=503, headers=headers)
 
 
 def _bad_request(exc: Exception) -> HTTPException:

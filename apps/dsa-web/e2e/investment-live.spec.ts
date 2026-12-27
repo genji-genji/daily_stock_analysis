@@ -9,6 +9,53 @@ test.use({
   video: 'off', screenshot: 'off', trace: 'off',
 });
 
+// Keep the workstation's personal values out of test contexts, including failure artifacts.
+test.beforeEach(async ({page}) => {
+  await page.route('**/portfolio/local-baseline', route => route.fulfill({status:204}));
+});
+
+test('local baseline populates both pages and deep links without account writes', async ({page}) => {
+  const url = new URL('/portfolio',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const writes:string[] = [];
+  page.on('request',r => {
+    if (r.method() !== 'GET' || /scenario-prices|fund-disclosure/.test(r.url())) writes.push(r.method());
+  });
+  await page.route('**/portfolio/local-baseline', async route => {
+    expect(route.request().headers()['x-desk-view']).toBe('baseline');
+    await route.fulfill({json:{
+      positions:[
+        {code:'111111',name:'示例基金甲',type:'fund',value:256.12,holding_return_pct:-7.28},
+        {code:'222222',name:'示例基金乙',type:'fund',value:330.86,holding_return_pct:2.46},
+        {code:'600010',name:'示例股票',type:'stock',value:150,holding_profit:35.67},
+      ],cash:100,total_savings:836.98,additional_investment_loss_tolerance:80,valuation_date:null,
+    }});
+  });
+  await page.goto(url.href);
+  const card=page.getByRole('region',{name:'我的持仓快照'});
+  await expect(card).toContainText('示例基金甲');
+  await expect(card).toContainText('¥836.98');
+  await expect(card).toContainText('¥35.67');
+  await page.getByRole('link',{name:'基金披露对照',exact:true}).click();
+  const funds=page.locator('#funds');
+  await expect(funds.getByText('示例基金乙')).toBeInViewport();
+  await expect(funds).toContainText('-7.28%');
+  await expect(funds.getByRole('button',{name:'核对两只基金'})).toBeEnabled();
+  await page.reload();
+  await expect(funds.getByText('示例基金甲')).toBeInViewport();
+  await page.goto(url.origin+'/investment#scenarios');
+  const panel=page.locator('#scenarios');
+  await expect(panel.getByLabel('基金一市值')).toHaveValue('256.12');
+  await expect(panel.getByLabel('沪深股票代码')).toHaveValue('600010');
+  await panel.getByLabel('基金一市值').fill('123');
+  await expect(card).toContainText('¥256.12');
+  await panel.getByText('清空本页快照和模拟输入').click();
+  await expect(card).toHaveCount(0);
+  await page.reload();
+  await expect(panel.getByLabel('基金一市值')).toHaveValue('256.12');
+  expect(writes).toEqual([]);
+});
+
 test('portfolio shortcuts open the requested research panel without querying a fund', async ({page}) => {
   const url = new URL('/portfolio', origin);
   expect(url.hostname).toBe('127.0.0.1');
@@ -273,6 +320,7 @@ test('controlled holdings keep account alerts separate and label fallback prices
   const seen = new Set<string>();
   await page.route('**/api/v1/portfolio/**', async route => {
     const request = new URL(route.request().url());
+    if (request.pathname.endsWith('/local-baseline')) return route.fallback();
     const live = request.searchParams.get('include_realtime');
     const endpoint = request.pathname.split('/').pop();
     seen.add(endpoint + ':' + live);

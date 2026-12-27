@@ -4,7 +4,7 @@ import { useUiLanguage } from '../contexts/UiLanguageContext';
 import RiskReviewPanel from './RiskReviewPanel';
 import { startReview, type RiskReview } from '../utils/riskReview';
 import {
-  checkPortfolio, comparePortfolio, readSnapshot, type Portfolio, type Series,
+  checkPortfolio, comparePortfolio, readSnapshot, type Portfolio, type Series, type Snapshot,
 } from '../utils/portfolioScenarios';
 
 type Translate = (zh: string, en: string) => string;
@@ -116,6 +116,8 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
 }
 
 const blank = ['', '', '', '', '', '', '', '', '', '', '5', '0'];
+const fromSnapshot = (p:Snapshot) =>
+  [...p.codes, ...p.values.map(String), String(p.cash), String(p.limit), '', '', '5', '0'];
 
 export default function PortfolioScenarios({review, onReview, today, report, setReport}: {
   review?: RiskReview; onReview: (review?: RiskReview) => void; today: string;
@@ -123,7 +125,7 @@ export default function PortfolioScenarios({review, onReview, today, report, set
 }) {
   const { language } = useUiLanguage();
   const t: Translate = (zh, en) => language === 'en' ? en : zh;
-  const [fields, setFields] = useState(blank);
+  const [fields, setFields] = useState(() => review ? fromSnapshot(review.origin) : blank);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   function edit(next: string[]) {
@@ -138,7 +140,7 @@ export default function PortfolioScenarios({review, onReview, today, report, set
     try {
       const p = readSnapshot(await file.text());
       onReview(startReview(p));
-      edit([...p.codes, ...p.values.map(String), String(p.cash), String(p.limit), '', '', '5', '0']);
+      edit(fromSnapshot(p));
     } catch {
       setError(t('文件不匹配，请检查持仓、现金、总额、日期和风险参数。',
         'Check positions, cash, total, date and risk parameters in your snapshot.'));
@@ -187,8 +189,8 @@ export default function PortfolioScenarios({review, onReview, today, report, set
   return <details id="scenarios" className="min-w-0 space-y-3 rounded-2xl border border-border bg-card p-3 text-sm [overflow-wrap:anywhere]">
     <summary className="cursor-pointer font-semibold">{t('持仓压力测试 · 持有、减仓或等反弹','Portfolio stress test · Hold, trim or wait')}
       {' · '}{t('本机风险复核','Local risk check')}</summary>
-    <p>{t('请核对输入市值，快照不会自动更新。模拟损益不代表账户实际盈亏。行情截至上海时间今天之前的最后一个交易日。只查询公开代码与品种，文件和金额留在当前页面。刷新后清空。',
-      'Check values as snapshots do not update. Simulated P/L uses the last trading day before today in Shanghai. Only codes and asset types are queried. Refresh clears inputs.')}</p>
+    <p>{t('请核对市值，模拟损益不代表真实盈亏。行情截至上海今天之前的最后一个交易日。只按公开代码与品种查价。刷新会清空临时输入并重读已配置的本机快照。',
+      'Check values. Simulated P/L uses the last session before today in Shanghai. Quotes use codes and types only. Refresh clears edits and reloads the configured local snapshot.')}</p>
     <label className="block">{t('读入本机快照（可选 JSON）','Local snapshot (optional JSON)')}
       <input type="file" disabled={busy} accept=".json" className="mt-1 block max-w-full" onChange={e => {
         const file = e.target.files?.[0];

@@ -2,7 +2,8 @@ import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { compareFunds, verifyDisclosure, type FundDisclosure } from '../utils/fundComparison';
-import type { Portfolio } from '../utils/portfolioScenarios';
+import type { Snapshot } from '../utils/portfolioScenarios';
+import { SnapshotPositions } from './LocalHoldings';
 import type { ScenarioStudy } from './PortfolioScenarios';
 
 const percent = (v:number) => v.toFixed(2) + '%';
@@ -48,7 +49,7 @@ function FundCard({fund:d,t}:{fund:FundDisclosure; t:Translate}) {
 
 interface Props {
   today:string;
-  origin?:Portfolio;
+  origin?:Snapshot;
   brief:'pre'|'post'|null;
   study?:ScenarioStudy;
 }
@@ -83,7 +84,10 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
       <summary className="cursor-pointer font-semibold">{t('基金披露对照 · 重仓股、行业与基准','Fund disclosures · Holdings, industries and benchmarks')}</summary>
       <p>{t('按需分别查询两个公开代码。支持披露完整前十只沪深股票的基金。持仓日和档案查询日不同，最近一期持仓可能已变动。',
         'Queries public codes separately. Requires ten disclosed Shanghai or Shenzhen stocks. Holdings may have changed since the reporting period.')}</p>
-      {origin ? <p>{t('使用原始快照代码','Using original snapshot codes')} · {codes.join(' / ')}</p> :
+      {origin ? <>
+        <p>{t('我的基金 · 填报快照','My funds · Reported snapshot')} · {origin.date || t('估值日期待核实','Valuation date unverified')}</p>
+        <SnapshotPositions snapshot={origin} fundsOnly/>
+      </> :
         <div className="grid grid-cols-2 gap-2">
           {manual.map((code,i) => <label key={i} className="min-w-0">
             {i ? t('第二只公开基金','Second fund') : t('第一只公开基金','First fund')}

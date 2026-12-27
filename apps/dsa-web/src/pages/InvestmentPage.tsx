@@ -9,7 +9,9 @@ import ReviewQuality from '../components/ReviewQuality';
 import PortfolioScenarios, { type ScenarioStudy } from '../components/PortfolioScenarios';
 import { RiskReadout } from '../components/RiskReviewPanel';
 import FundDisclosureReview from '../components/FundDisclosureReview';
-import type { RiskReview } from '../utils/riskReview';
+import { startReview, type RiskReview } from '../utils/riskReview';
+import { LocalHoldings } from '../components/LocalHoldings';
+import { useLocalHoldings } from '../hooks/useLocalHoldings';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
 import NoticeReview from '../components/NoticeReview';
@@ -70,7 +72,9 @@ export default function InvestmentPage() {
   const { language } = useUiLanguage();
   const t = (zh: string, en: string) => language === 'en' ? en : zh;
   const [version, refresh] = useState(1);
-  const [review, setReview] = useState<RiskReview>();
+  const local = useLocalHoldings();
+  const [manual, setManual] = useState<RiskReview | null>();
+  const review = manual === undefined && local.snapshot ? startReview(local.snapshot) : manual ?? undefined;
   const [study, setStudy] = useState<ScenarioStudy>();
   const { hash } = useLocation();
   useEffect(() => {
@@ -80,7 +84,7 @@ export default function InvestmentPage() {
       panel.open = true;
       panel.scrollIntoView?.({block: 'start'});
     }
-  }, [hash]);
+  }, [hash, local.loading]);
   const [query, setQuery] = useState('quality_value:history:1');
   const [symbol, select] = useState('');
   const [lookup, retry] = useState(0);
@@ -180,8 +184,10 @@ export default function InvestmentPage() {
     </header>
     {practice && <HistoryPractice initialCode={symbol} />}
     <div hidden={practice} className="space-y-5">
+    <LocalHoldings source={{loading:local.loading, failed:local.failed && manual === undefined, snapshot:review?.origin}}/>
     <ReviewQuality />
-    <PortfolioScenarios today={today} review={review} onReview={setReview} report={study} setReport={setStudy}/>
+    {!local.loading && <PortfolioScenarios today={today} review={review} onReview={r => setManual(r ?? null)}
+      report={study} setReport={setStudy}/>}
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>
@@ -192,8 +198,8 @@ export default function InvestmentPage() {
         <span className={muted}>{today} · {t('上海时间','Shanghai')}</span>
       </div>
       <MarketContext today={today} />
-      <FundDisclosureReview key={review?.origin.codes.join('-') ?? 'manual'}
-        origin={review?.origin} today={today} brief={brief} study={study}/>
+      {!local.loading && <FundDisclosureReview key={review?.origin.codes.join('-') ?? 'manual'}
+        origin={review?.origin} today={today} brief={brief} study={study}/>}
       {brief && <div className="mt-3 space-y-2 text-sm">
         {review && <div className="rounded-xl border border-border p-3">
           <RiskReadout review={review} today={today}/>
