@@ -2,6 +2,7 @@ import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import RiskReviewPanel from './RiskReviewPanel';
+import { ScenarioComparison } from './ScenarioComparison';
 import { startReview, type RiskReview } from '../utils/riskReview';
 import {
   checkPortfolio, comparePortfolio, readSnapshot, type Portfolio, type Series, type Snapshot,
@@ -45,6 +46,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
         {m.impact !== null && <p>{t('重演近 60 日损益', '60-session replay P/L')} ¥{money(m.impact)}</p>}
       </div>)}
     </div>
+    <ScenarioComparison study={{p,r}}/>
     <div className="space-y-1 rounded-xl bg-teal-500/10 p-3">
       <h4 className="font-semibold">{t('哪些风险值得先看','What to check first')}</h4>
       {weaker.length > 0 && <p>{weaker.map(m => m.name).join(' / ')}
@@ -60,9 +62,9 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
       {r.asSevere === 0 && <p>{t('没有两只基金此前 60 日表现都一样差或更差的完整后续样本，无法据此判断是否见底。',
         'No complete follow-up after both funds did as poorly or worse. These data cannot identify a bottom.')}</p>}
     </div>
-    <p>{t('两只基金和沪深 300 同时满足“最新值 < 20 日均线 < 60 日均线”的历史起点中，持有 60 日后盈利',
-      'Profitable holds when both funds and CSI 300 started below MA20 and MA20 below MA60')}
-      {' '}{r.weakWins}/{r.weakWindows} · {t('两只基金前 60 日收益均不高于当前、且可观察完整后续的起点数',
+    <p>{t('计入近期重叠窗口后，两只基金和沪深 300 均为空头排列的起点中，持有 60 日后盈利',
+      'Including the recent lookback, profitable holds with both funds and CSI 300 below MA20 and MA20 below MA60')}
+      {' '}{r.weakWindows ? r.weakWins+'/'+r.weakWindows : t('无样本','No samples')} · {t('两只基金前 60 日收益均不高于当前、且可观察完整后续的起点数',
         'Complete windows with both prior 60-session returns at or below today’s')} {r.asSevere}</p>
     <h3 className="font-semibold">{t('60 个交易日内相对起点的最大亏损', 'Largest loss from each start over 60 sessions')}</h3>
     <p>{t('每个起点都用输入市值重新建仓。下表单位为元，超限指期间任一收盘亏损超过',
@@ -165,7 +167,7 @@ export default function PortfolioScenarios({review, onReview, today, report, set
       const data = await Promise.all([...p.codes, '000300'].map(async (code, i) => {
         const kind = ['fund', 'fund', 'stock', 'index'][i];
         const {data} = await apiClient.get<Series>('/api/v1/stocks/' + code + '/scenario-prices', {params: {kind}});
-        if (data.dates.length !== 600) throw new Error();
+        if (data.dates.length !== 600 || data.dates[599] >= today || !data.source || !data.name) throw new Error();
         return data;
       }));
       setReport({p, r: comparePortfolio(p, data, amounts, Number(fields[10]) / 100, Number(fields[11]) / 100)});

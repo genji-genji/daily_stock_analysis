@@ -213,6 +213,8 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await expect(panel.getByLabel('基金一代码')).toHaveValue('000011');
   await panel.getByRole('button', {name:'比较四种方案'}).click();
   await expect(panel.getByText(/最低比例约.*50.00%/)).toBeVisible();
+  await expect(panel.getByText(/没有可比的早期窗口/)).toBeVisible();
+  await expect(panel.getByText('逐段对比四种方案')).toHaveCount(0);
   expect(seen.sort()).toEqual(['000011?kind=fund','000012?kind=fund','000300?kind=index','600001?kind=stock']);
   await page.setViewportSize({width:320,height:844});
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
@@ -221,6 +223,67 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await expect(panel.getByText(/最低比例约/)).toHaveCount(0);
   await page.reload();
   await expect(panel.getByLabel('基金一代码')).toHaveValue('');
+});
+
+test('matching market conditions separate the lookback and compare four paths on identical dates',async ({page})=>{
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  const dates=Array.from({length:600},(_,i)=>new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10));
+  let calls=0;
+  let future=false;
+  await page.route('**/scenario-prices?*',async route=>{
+    calls++;
+    const request=new URL(route.request().url());
+    const code=request.pathname.split('/').at(-2);
+    const kind=request.searchParams.get('kind');
+    const prices=Array(600).fill(100);
+    if(kind==='stock') { prices[60]=50; prices[119]=110; prices[540]=50; }
+    await route.fulfill({json:{code,kind,name:'示例'+code,source:'fixture',prices,
+      dates:future?[...dates.slice(0,599),'2099-01-01']:dates}});
+  });
+  await page.goto(url.href);
+  const panel=page.locator('#scenarios');
+  await panel.locator('summary').first().click();
+  const snapshot={positions:[
+    {type:'fund',code:'000011',value:400},{type:'fund',code:'000012',value:300},
+    {type:'stock',code:'600001',value:500},
+  ],cash:120,additional_investment_loss_tolerance:100};
+  await panel.locator('input[type=file]').setInputFiles({
+    name:'fixture.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(snapshot)),
+  });
+  const run=panel.getByRole('button',{name:'比较四种方案'});
+  await run.click();
+  const box=panel.getByRole('region',{name:'相同均线排列下的持仓模拟'});
+  await expect(box.getByText('早期可比起点 421/421')).toBeVisible();
+  await expect(box.getByText('后续收益期不重叠 8')).toBeVisible();
+  await expect(box.getByText('期末盈利 1/8')).toBeVisible();
+  await expect(box.getByText('期间曾超限 1/8')).toBeVisible();
+  await expect(box.getByText(/相对起点亏损超过 ¥100.00/)).toBeVisible();
+  await expect(box.getByText(/另有 60 .*持有超限 60\/60/)).toBeVisible();
+  await box.getByText('逐段对比四种方案').click();
+  const datesSelect=box.getByLabel('查看其中一段');
+  await expect(datesSelect.locator('option')).toHaveCount(8);
+  await datesSelect.selectOption(dates[59]);
+  await expect(box.getByText('所选段最大亏损 ¥250.00')).toHaveCount(4);
+  await expect(box.getByText('所选段期末损益 ¥50.00')).toHaveCount(4);
+  await box.getByRole('checkbox').check();
+  await expect(datesSelect.locator('option')).toHaveCount(421);
+  await expect(datesSelect).toHaveValue(dates[479]);
+  await expect(box.getByText('样本超限 1/421')).toHaveCount(4);
+  const brief=page.getByRole('region',{name:'站内简报'});
+  await brief.getByText('盘前简报',{exact:true}).click();
+  await expect(brief.getByText(/盘前核对模拟市值/)).toBeVisible();
+  await brief.getByText('盘后简报',{exact:true}).click();
+  await expect(brief.getByText(/盘后等正式净值更新/)).toBeVisible();
+  expect(calls).toBe(4);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await panel.getByLabel('基金一试减金额').fill('10');
+  await expect(page.getByRole('region',{name:'相同均线排列下的持仓模拟'})).toHaveCount(0);
+  future=true;
+  await run.click();
+  await expect(panel.getByText(/无法核实 600 个共同交易日/)).toBeVisible();
+  await expect(box).toHaveCount(0);
 });
 
 test('local risk review excludes external flows and keeps simulations separate', async ({page}) => {

@@ -72,7 +72,15 @@ const horizon = 60;
 const mean = (a: number[]) => a.reduce((v, x) => v + x, 0) / a.length;
 const change = (p: number[], i: number, n: number) => p[i] / p[i - n] - 1;
 const ma = (p: number[], i: number, n: number) => mean(p.slice(i - n + 1, i + 1));
-const weak = (p: number[], i: number) => p[i] < ma(p, i, 20) && ma(p, i, 20) < ma(p, i, 60);
+
+function alignment(p: number[], i: number): 'rising' | 'falling' | 'mixed' {
+  const fast = ma(p, i, 20), slow = ma(p, i, 60);
+  // Summing identical decimal NAVs can leave tiny differences between averages.
+  const tolerance = Math.max(p[i], fast, slow) * Number.EPSILON * 64;
+  if (p[i] - fast > tolerance && fast - slow > tolerance) return 'rising';
+  if (fast - p[i] > tolerance && slow - fast > tolerance) return 'falling';
+  return 'mixed';
+}
 
 function centeredReturns(p: number[]) {
   const moves = p.slice(-60).map((v, j) => v / p[p.length - 61 + j] - 1);
@@ -83,6 +91,30 @@ function centeredReturns(p: number[]) {
 const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0);
 const modes = ['hold', 'next', 'staged', 'rebound'] as const;
 type Mode = typeof modes[number];
+
+type MatchedWindow = {
+  start: string;
+  end: string;
+  spaced: boolean;
+  outcomes: {mode: Mode; loss: number; pnl: number; breached: boolean}[];
+};
+
+export function summarizeMatches(windows: MatchedWindow[]) {
+  return modes.map((mode, k) => {
+    let breaches = 0, worst = 0, ahead = 0, behind = 0, positive = 0;
+    for (const window of windows) {
+      const outcome = window.outcomes[k];
+      if (outcome.breached) breaches++;
+      worst = Math.max(worst, outcome.loss);
+      const cents = Math.round(outcome.pnl * 100);
+      const hold = Math.round(window.outcomes[0].pnl * 100);
+      if (cents > hold) ahead++;
+      if (cents < hold) behind++;
+      if (cents > 0) positive++;
+    }
+    return {mode, breaches, worst, ahead, behind, positive};
+  });
+}
 
 // Signal at close t is actionable only at t+1. The amount specifies a fraction
 // of starting units, so proceeds change with the actual execution price.
@@ -104,16 +136,20 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
   const dates = data[0].dates;
   const last = dates.length - 1;
   const codes = [...p.codes, '000300'];
-  if (last < horizon || data.length !== 4 || data.some((s, i) =>
+  if (last < horizon || data.length !== 4 ||
+    dates.some(day => typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+      !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10) !== day) ||
+    data.some((s, i) =>
     s.kind !== ['fund', 'fund', 'stock', 'index'][i] || s.code !== codes[i] ||
     s.prices.length !== dates.length || s.dates.length !== dates.length ||
     s.dates.some((d, k) => d !== dates[k] || (k > 0 && d <= dates[k - 1])) ||
     s.prices.some(v => !Number.isFinite(v) || v <= 0))) throw new Error('Series mismatch');
 
   const prices = data.map(s => s.prices);
+  const states = prices.map(a => alignment(a, last));
   const metrics = data.map(({prices: a, code, name, source}, k) => ({
     code, name, source, price: a[last], ma20: ma(a, last, 20), ma60: ma(a, last, 60),
-    move20: change(a, last, 20), move60: change(a, last, 60), weak: weak(a, last),
+    move20: change(a, last, 20), move60: change(a, last, 60), weak: states[k] === 'falling', state: states[k],
     impact: k < 3 ? change(a, last, 60) * p.values[k] : null,
   }));
   const [a, b] = prices.map(centeredReturns);
@@ -133,6 +169,11 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     windows: 0, breaches: 0, worst: 0,
   };
   const windows = dates.length - horizon;
+  // Use only the two funds and CSI 300 to match starting conditions. Keep
+  // the last 60 observations entirely outside the historical outcomes.
+  const matches: MatchedWindow[] = [];
+  const referenceStart = dates.length - horizon;
+  let eligible = 0, nextSpaced = 0, overlapping = 0, overlappingBreaches = 0;
   for (let start = 0; start < windows; start++) {
     const year = dates[start].slice(0, 4);
     const withinYear = dates[start + horizon].startsWith(year);
@@ -141,7 +182,18 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
       group.windows++;
       years.set(year, group);
     }
-    const sameTrend = start >= 59 && [0, 1, 3].every(k => weak(prices[k], start));
+    const order = start >= 59 ? [0, 1, 3].map(k => alignment(prices[k], start)) : [];
+    const allWeak = order.length > 0 && order.every(v => v === 'falling');
+    const similar = order[0] === states[0] && order[1] === states[1] && order[2] === states[3];
+    let match: MatchedWindow | undefined;
+    if (order.length && start + horizon < referenceStart) {
+      eligible++;
+      if (similar) {
+        match = {start: dates[start], end: dates[start + horizon], spaced: start >= nextSpaced, outcomes: []};
+        if (match.spaced) nextSpaced = start + horizon;
+        matches.push(match);
+      }
+    }
     if (start >= horizon && [0, 1].every(k => change(prices[k], start, horizon) <= metrics[k].move60))
       asSevere++;
     let holdEnd = 0;
@@ -181,24 +233,32 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
         holdEnd = pnl;
         if (pnl > 0) up++;
         if (pnl < 0) down++;
-        if (sameTrend) {
+        if (allWeak) {
           weakWindows++;
           if (pnl > 0) weakWins++;
         }
       }
       if (holdEnd > 0) row.missedUpside += holdEnd - pnl;
       if (holdEnd < 0) row.savedDownside += pnl - holdEnd;
+      const breached = loss > p.limit + 1e-7;
+      match?.outcomes.push({mode: row.mode, loss, pnl, breached});
+      if (similar && !match && row.mode === 'hold') {
+        overlapping++;
+        if (breached) overlappingBreaches++;
+      }
       if (loss > row.worst) { row.worst = loss; row.worstStart = dates[start]; }
-      if (loss > p.limit + 1e-7) row.breaches++;
+      if (breached) row.breaches++;
       if (withinYear) {
         group.worst[modeIndex] = Math.max(group.worst[modeIndex], loss);
-        if (loss > p.limit + 1e-7) group.breaches[modeIndex]++;
+        if (breached) group.breaches[modeIndex]++;
       }
       if (start === windows - 1) { row.recentLoss = loss; row.recentEnd = pnl; }
     }
   }
   return {
     first: dates[0], last: dates[last], windows, metrics, weakWindows, weakWins, asSevere, up, down,
+    comparison: {eligible, matches, reference: dates[referenceStart], cuts: [...amounts], trigger, fee,
+      overlapping, overlappingBreaches},
     correlation: denom ? dot(a, b) / denom : null,
     minFraction: lower <= upper ? lower : null, validation,
     years: Array.from(years, ([year, values]) => ({year, ...values})),

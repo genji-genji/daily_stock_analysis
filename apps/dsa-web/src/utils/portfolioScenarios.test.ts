@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { comparePortfolio, readSnapshot, type Series } from './portfolioScenarios';
+import { comparePortfolio, readSnapshot, summarizeMatches, type Series } from './portfolioScenarios';
 
 const portfolio = {codes: ['111111', '222222', '600001'], values: [100, 200, 300], cash: 100, limit: 20};
 
@@ -17,6 +17,9 @@ it('rejects mismatched calendars, securities, invalid prices and overselling', (
   data[1].dates[10] = data[1].dates[11];
   expect(() => run(data)).toThrow();
   expect(() => run(series().reverse())).toThrow();
+  const invalid = series();
+  invalid.forEach(s => { s.dates[60] = '2024-02-31'; });
+  expect(() => run(invalid)).toThrow();
   const broken = series();
   broken[0].prices[1] = NaN;
   expect(() => run(broken)).toThrow();
@@ -91,4 +94,70 @@ it('reports within-year windows separately without dropping cross-year paths fro
     {year:'2025', windows:24, breaches:[1, 0, 0, 1]},
   ]);
   expect(r.years[1].worst[1]).toBeCloseTo(20);
+});
+
+it('keeps all outcomes before the reference block and spaces returns chronologically', () => {
+  const data = series(600);
+  for (const s of data) s.prices.fill(1.23);
+  const r = comparePortfolio(portfolio, data, [50,100], .05, 0);
+  const {matches, eligible, reference, overlapping} = r.comparison;
+  expect(r.metrics.map(m => m.state)).toEqual(Array(4).fill('mixed'));
+  expect(eligible).toBe(421);
+  expect(matches).toHaveLength(421);
+  expect(overlapping).toBe(60);
+  expect(reference).toBe(data[0].dates[540]);
+  expect(matches[0].start).toBe(data[0].dates[59]);
+  expect(matches.at(-1)?.end).toBe(data[0].dates[539]);
+  expect(matches.filter(w => w.spaced).map(w => w.start)).toEqual(
+    Array.from({length:8}, (_,i) => data[0].dates[59+60*i]));
+  expect(summarizeMatches(matches).every(v => v.ahead===0 && v.behind===0 && !v.breaches)).toBe(true);
+});
+
+it('matches each fund and index separately, never by subsequent P/L or by the stock', () => {
+  const data = series(180);
+  const run = () => comparePortfolio(portfolio, data, [50,100], .05, 0).comparison;
+  data[0].prices = data[0].prices.map((_,i) => 300-i);
+  data[1].prices = data[1].prices.map((_,i) => 100+i);
+  data[3].prices = [...data[0].prices];
+  expect(run().matches).toHaveLength(1);
+  data[2].prices[60] = 50;
+  data[2].prices[119] = 150;
+  const {matches} = run();
+  expect(matches).toHaveLength(1);
+  expect(matches[0].outcomes[0]).toMatchObject({breached:true});
+  expect(matches[0].outcomes[0].pnl).toBeGreaterThan(0);
+  data[3].prices.fill(1,120);
+  expect(run().matches).toHaveLength(0);
+  data[3].prices = [...data[0].prices];
+  data[1].prices.fill(1,120);
+  expect(run().matches).toHaveLength(0);
+  expect(comparePortfolio(portfolio, series(179), [50,100], .05, 0).comparison.eligible).toBe(0);
+});
+
+it('uses identical starts for fees, rebound timing, interim breaches and end comparisons', () => {
+  const data = series(180);
+  data[0].prices[60] = 105;
+  data[0].prices[61] = 70;
+  data[0].prices[119] = 120;
+  const r = comparePortfolio(portfolio, data, [100,0], .05, .01);
+  const {matches} = r.comparison;
+  const [hold, next, staged, rebound] = matches[0].outcomes;
+  expect(hold.loss).toBeCloseTo(30);
+  expect(next.pnl).toBeCloseTo(3.95);
+  expect(staged.pnl).toBeCloseTo(1.475);
+  expect(rebound.pnl).toBeCloseTo(-30.7);
+  expect(summarizeMatches(matches).map(v => [v.breaches,v.positive,v.behind,v.ahead]))
+    .toEqual([[1,1,0,0],[0,1,1,0],[0,1,1,0],[1,0,1,0]]);
+  data[0].prices[119] = 60;
+  const changed = comparePortfolio(portfolio, data, [100,0], .05, .01).comparison;
+  expect(summarizeMatches(changed.matches)[1].ahead).toBe(1);
+});
+
+it('reports losses touching the latest reference block separately from earlier matches', () => {
+  const data = series(180);
+  data[2].prices[120] = 75;
+  const r = comparePortfolio(portfolio, data, [0,50], .05, 0);
+  expect(r.comparison).toMatchObject({eligible:1,overlapping:60,overlappingBreaches:60});
+  expect(r.comparison.matches[0].outcomes[0].breached).toBe(false);
+  expect(r.rows[0].breaches).toBe(60);
 });
