@@ -3,6 +3,7 @@ import { stocksApi, type StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { trendOf } from '../utils/investment';
 import PracticeBook from './PracticeBook';
+import PracticeRisk from './PracticeRisk';
 import CandleLesson from './CandleLesson';
 
 const button = 'rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50';
@@ -11,13 +12,14 @@ const horizons = [5,20,60];
 export default function HistoryPractice({initialCode}:{initialCode:string}) {
   const {language} = useUiLanguage();
   const t = (zh:string,en:string) => language === 'en' ? en : zh;
+  const [code,setCode] = useState(/^\d{6}$/.test(initialCode) ? initialCode : '');
   const [session,setSession] = useState<StockHistoryResponse>();
   const [end,setEnd] = useState(60);
   const [guess,setGuess] = useState<number>();
   const [busy,setBusy] = useState(false);
   const [failed,setFailed] = useState(false);
 
-  async function start(code:string) {
+  async function start() {
     setSession(undefined);
     setFailed(false);
     setBusy(true);
@@ -47,10 +49,15 @@ export default function HistoryPractice({initialCode}:{initialCode:string}) {
       'Practice in date order. Later bars are hidden on screen. Adjusted prices may reflect later events. Save locally after answering if desired.')}</p>
     <form className="flex flex-wrap gap-2" onSubmit={e => {
       e.preventDefault();
-      if (!busy) void start(String(new FormData(e.currentTarget).get('code')));
+      if (!busy) void start();
     }}>
       <input className={button + ' min-w-0 max-w-full bg-transparent'} name="code" inputMode="numeric"
-        defaultValue={/^\d{6}$/.test(initialCode) ? initialCode : ''} pattern="[0-9]{6}" required disabled={busy}
+        value={code} onChange={e => {
+          setCode(e.target.value);
+          setSession(undefined);
+          setFailed(false);
+          setGuess(undefined);
+        }} pattern="[0-9]{6}" required disabled={busy}
         aria-label={t('练习代码','Practice code')} placeholder={t('六位代码','Six digits')} />
       <button className={button} disabled={busy}>{busy ? t('读取中…','Loading…') : t('开始练习','Start practice')}</button>
     </form>
@@ -76,12 +83,14 @@ export default function HistoryPractice({initialCode}:{initialCode:string}) {
         })}
         <p className="text-sm">{t('变化率按后续收盘价除以观察日收盘价再减一计算。按可用日线计数，停牌或缺价可能拉长间隔。未计交易成本，单次结果不能证明规律。',
           'Change is later close divided by observation close minus one. Missing bars can extend the interval. Costs excluded. One result cannot establish a pattern.')}</p>
+        <PracticeRisk bars={session.data.slice(end-1,end+20)}/>
         {end+120 <= session.data.length ? <button className={button} onClick={() => {
           setEnd(end+60); setGuess(undefined); window.scrollTo(0,0);
         }}>{t('前进 60 根再练','Advance 60 bars')}</button> : <p>{t('本段练习结束','End of available exercises')}</p>}
       </div>}
     </>}
     <PracticeBook history={session} end={end} guess={guess} busy={busy} onRetry={(snapshot,cutoff) => {
+      setCode(snapshot.stockCode);
       setSession(snapshot);
       setEnd(cutoff);
       setFailed(false);

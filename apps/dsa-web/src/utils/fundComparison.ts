@@ -1,3 +1,4 @@
+import { peakToTrough } from './pricePath';
 import type { Portfolio, Series } from './portfolioScenarios';
 
 export interface FundItem {
@@ -79,14 +80,7 @@ export function fundDrawdown(data: Series, code: string, today: string) {
   // 60 one-session returns need 61 observations. The high must precede the low.
   const nav = prices.slice(-61);
   const days = dates.slice(-61);
-  let high = 0;
-  let worst: {peak:number; trough:number; drop:number} | null = null;
-  for (let i = 1; i < nav.length; i++) {
-    if (nav[i] >= nav[high]) high = i;
-    const drop = 1 - nav[i] / nav[high];
-    if (drop > (worst?.drop ?? 0)) worst = {peak:high, trough:i, drop};
-  }
-  const episode = worst;
+  const {high, worst:episode} = peakToTrough(nav);
   const back = episode ? nav.findIndex((v,i) => i > episode.trough && v >= nav[episode.peak]) : -1;
   const last = nav.length - 1;
   return {

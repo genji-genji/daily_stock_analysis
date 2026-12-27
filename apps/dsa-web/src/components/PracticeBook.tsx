@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { StockHistoryResponse, StockKLineItem } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { practicePath } from '../utils/pricePath';
 import { trendOf } from '../utils/investment';
 
 type Attempt = { history:StockHistoryResponse; guess:number };
@@ -67,16 +68,22 @@ export default function PracticeBook({history,end,guess,busy,onRetry}:{
     {error && <p role="alert">{t('练习本保存失败，请检查存储空间。','Save failed. Check browser storage.')}</p>}
     {!!rows.length && <label className="block"><input type="checkbox" checked={misses}
       onChange={e => setMisses(e.target.checked)} /> {t('只看错题','Misses only')}</label>}
-    {(misses ? wrong : rows).map(a => <div key={identity(a)} className="space-y-1 border-t border-border py-2">
-      <p>{identity(a)}</p>
-      <details><summary>{t('对照原答案','Compare answers')}</summary>
-        <p>{t('原判断','Original')} {labels[a.guess]} · {t('实际','Actual')} {labels[outcome(a)]}</p>
-      </details>
-      <button className={button} onClick={() => onRetry(a.history,cutoff(a))}>{t('重练本题','Retry')}</button>
-      <button className={button} onClick={() => {
-        if (window.confirm(t('删除这道练习及答案？','Delete this exercise and answer?')))
-          write(items => items.filter(item => identity(item)!==identity(a)));
-      }}>{t('删除练习','Delete exercise')}</button>
-    </div>)}
+    {(misses ? wrong : rows).map(a => {
+      const end = cutoff(a);
+      const path = practicePath(a.history.data.slice(end-1,end+20).map(b=>b.close),1);
+      return <div key={identity(a)} className="space-y-1 border-t border-border py-2">
+        <p>{identity(a)}</p>
+        <details><summary>{t('对照原答案','Compare answers')}</summary>
+          <p>{t('原判断','Original')} {labels[a.guess]} · {t('实际','Actual')} {labels[outcome(a)]}</p>
+          <p>{t('前 20 根 · 个股相对起点最大亏损','First 20 bars · Stock loss from start')}
+            {' '}{(100*path.loss).toFixed(2)}% · {t('最大回撤','Max drawdown')} {(100*(path.worst?.drop ?? 0)).toFixed(2)}%</p>
+        </details>
+        <button className={button} onClick={() => onRetry(a.history,cutoff(a))}>{t('重练本题','Retry')}</button>
+        <button className={button} onClick={() => {
+          if (window.confirm(t('删除这道练习及答案？','Delete this exercise and answer?')))
+            write(items => items.filter(item => identity(item)!==identity(a)));
+        }}>{t('删除练习','Delete exercise')}</button>
+      </div>;
+    })}
   </section>;
 }
