@@ -149,6 +149,17 @@ def compare(payload, reference):
         return False
 
 
+def _direction(sample):
+    """Use only the sixty closes known on the signal day, including that close."""
+    close = sample[-1]
+    fast, slow = sum(sample[-20:])/20, sum(sample)/60
+    if close > fast > slow:
+        return 1
+    if close < fast < slow:
+        return -1
+    return 0
+
+
 def trend_check(days, sessions, prices):
     """Replay the desk's MA ordering rule on prior closes. Count only matured outcomes."""
     hits = baseline = scored = flat = mixed = missing = 0
@@ -166,16 +177,77 @@ def trend_check(days, sessions, prices):
                 missing += 1
                 continue
             close = sample[-1]
-            fast, slow = sum(sample[-20:])/20, sum(sample)/60
-            if not (close > fast > slow or close < fast < slow):
+            direction = _direction(sample)
+            if not direction:
                 mixed += 1
             elif end == close:
                 flat += 1
             else:
                 scored += 1
-                hits += int((close > fast) == (end > close))
+                hits += int((direction > 0) == (end > close))
                 baseline += int(end > close)
     return dict(scored=scored, hits=hits, baseline=baseline, mixed=mixed, flat=flat, missing=missing)
+
+
+def _counts():
+    return dict(scored=0, hits=0, baseline=0, bullish=0, bull_hits=0, bearish=0, bear_hits=0, mixed=0, flat=0)
+
+
+def _score(row, direction, move):
+    if not direction:
+        row["mixed"] += 1
+    elif not move:
+        row["flat"] += 1
+    else:
+        matched = int((direction > 0) == (move > 0))
+        row["scored"] += 1
+        row["hits"] += matched
+        row["baseline"] += int(move > 0)
+        row["bullish" if direction > 0 else "bearish"] += 1
+        row["bull_hits" if direction > 0 else "bear_hits"] += matched
+
+
+def replay_index(series, sessions, recent, prices, today):
+    """Descriptive five-session replay, separate from user calls and report creation."""
+    dates, bars = series["dates"], series["prices"]
+    # load_series checks every session against the exchange calendar. Require
+    # agreement with the audit calendar too, especially across Shanghai midnight.
+    expected = [d for d in sessions if d < today]
+    if (series["kind"] != "index" or series["code"] != "000300" or not series["source"]
+            or len(dates) != 600 or len(bars) != len(dates) or not expected
+            or dates[-len(expected):] != expected or dates != sorted(set(dates))
+            or any(not math.isfinite(v) or v <= 0 for v in bars)):
+        raise ValueError("Unverified index history")
+    closes = dict(zip(dates, bars))
+    check = [d for d in recent if d < today]
+    mismatch = [d for d in check if abs(prices["sh000300"][1][d] - closes[d]) > 0.011]
+    if mismatch:
+        return dict(status="mismatch", dates=mismatch)
+
+    total, years = _counts(), defaultdict(_counts)
+    # Every observation belongs to exactly one staggered cohort. Within
+    # a cohort the five-session returns share no daily increments.
+    phases = [_counts() for _ in range(5)]
+    for i in range(59, len(bars) - 5):
+        direction = _direction(bars[i-59:i+1])
+        move = bars[i+5] - bars[i]
+        for row in (total, years[dates[i][:4]], phases[(i-59) % 5]):
+            _score(row, direction, move)
+    return dict(status="available", source=series["source"], checked=len(check),
+                first=dates[59], last=dates[-6], through=dates[-1], total=total,
+                years=[dict(year=year, **counts) for year, counts in sorted(years.items())],
+                phases=[dict(start=dates[i+59], **row) for i, row in enumerate(phases)])
+
+
+def _historical_check(sessions, days, prices, now):
+    try:
+        from src.services.scenario_prices import load_series
+
+        return replay_index(load_series("000300", "index"), sessions, days, prices, now.date().isoformat())
+    except Exception:
+        # The supplementary source must not prevent verification of existing
+        # reports or expose provider exceptions through the public audit API.
+        return dict(status="unavailable")
 
 
 def audit_path(config):
@@ -238,6 +310,7 @@ def run(now, apply=False):
         report = dict(checked_at=now.isoformat(timespec="seconds"), start=first, added=added,
                       invalid_ids=[a["id"] for a in anomalies], exclusions=anomalies,
                       rows=rows, trend=trend_check(days, sessions, prices))
-        return report
     finally:
         release_market_review_lock(lock)
+    report["index_replay"] = _historical_check(sessions, days, prices, now)
+    return report

@@ -66,10 +66,15 @@ def regression():
 
 
 def evaluate(result):
+    replay = result.get("index_replay", {}).get("status")
+    if replay == "mismatch":
+        return "failed"
     if result.get("interrupted") or not all(row["verified"] and row["readable"] for row in result["rows"]) or not all(
         [*result["services"].values(), *result["tests"].values()]
     ):
         return "failed"
+    if replay == "unavailable":
+        return "review"
     if not result["tests"] or result["invalid_ids"] or any(row["count"] > 1 for row in result["rows"]):
         return "review"
     return "passed"

@@ -592,6 +592,43 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   await expect(page.getByText(/本机服务.*desk/)).toBeVisible();
 });
 
+test('longer index replay separates years, missing history and inconsistent closes',async ({page})=>{
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  const counts = {hits:4, scored:6, baseline:5, bullish:3, bull_hits:3, bearish:3, bear_hits:1, mixed:1, flat:1};
+  const day = '2025-06-06';
+  let status = 'available';
+  await page.route('**/reviews/quality/recent', async route => {
+    const replay = status === 'available' ? {
+      status, first:'2024-09-03', last:'2025-05-30', through:day, source:'fixture', checked:9,
+      total:counts, years:[{...counts, year:'2025'}], phases:[{...counts,start:'2024-09-03'}],
+    } : {status, dates:[day]};
+    await route.fulfill({json:{
+      checked_at:new Date().toISOString(), start:day, status:status === 'mismatch' ? 'failed' : 'review',
+      tests:{web:true}, services:{desk:true}, invalid_ids:[], rows:[], index_replay:replay,
+      trend:{scored:2,hits:1,baseline:1,mixed:2,flat:0,missing:0},
+    }});
+  });
+  await page.goto(url.href);
+  const toggle = page.getByRole('button',{name:/近两周复盘/});
+  await toggle.click();
+  const section = page.locator('details').filter({hasText:'分年检验均线规则'});
+  await section.locator('summary').click();
+  await expect(section.getByText(/方向相符 4\/6.*始终看涨 5\/6.*始终看跌 1\/6/)).toHaveCount(3);
+  await expect(section.getByText('看涨后上涨 3/3 · 看跌后下跌 1/3')).toBeVisible();
+  await expect(section.getByText(/每组内收益区间不重叠/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  for (const next of ['unavailable','mismatch']) {
+    status = next;
+    await toggle.click();
+    await toggle.click();
+    await expect(page.getByText(next === 'unavailable' ? /长区间行情未核实/ : /收盘价与近期评测不一致.*2025-06-06/)).toBeVisible();
+    await expect(section).toHaveCount(0);
+    await expect(page.getByText(/五日方向相符/)).toBeVisible();
+  }
+});
+
 test('recent quality report loads each audited review',async ({page})=>{
   const url = new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');

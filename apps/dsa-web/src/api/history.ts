@@ -25,7 +25,16 @@ export interface GetHistoryListOptions {
   signal?: AbortSignal;
 }
 
+export type ReplayCounts = {
+  scored:number; hits:number; baseline:number; bullish:number; bullHits:number;
+  bearish:number; bearHits:number; mixed:number; flat:number;
+};
+
 export type ReviewAudit = {
+  indexReplay?: {status:'unavailable'} | {status:'mismatch'; dates:string[]} | {
+    status:'available'; source:string; checked:number; first:string; last:string; through:string;
+    total:ReplayCounts; years:(ReplayCounts & {year:string})[]; phases:(ReplayCounts & {start:string})[];
+  };
   checkedAt:string; start:string; status:'passed'|'review'|'failed'; invalidIds:number[];
   services:Record<string,boolean>; tests:Record<string,boolean>;
   interrupted?:boolean;

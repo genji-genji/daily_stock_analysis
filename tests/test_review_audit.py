@@ -4,7 +4,9 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from src.services.review_audit import CST, INDICES, build, compare, inventory, window, trend_check
+from src.services.review_audit import (
+    CST, INDICES, _historical_check, build, compare, inventory, replay_index, trend_check, window,
+)
 
 
 class AuditTests(unittest.TestCase):
@@ -143,3 +145,78 @@ class AuditTests(unittest.TestCase):
         self.assertEqual(evaluate(result), "review")
         row["verified"] = False
         self.assertEqual(evaluate(result), "failed")
+
+
+class IndexReplayTests(unittest.TestCase):
+    def setUp(self):
+        self.now = datetime(2026, 6, 30, 17, tzinfo=CST)
+        self.today = self.now.date().isoformat()
+        dates = [(self.now.date() - timedelta(days=i)).isoformat() for i in range(600, 0, -1)]
+        self.series = dict(code="000300", source="fixture", kind="index", dates=dates,
+                           prices=list(range(1000, 1600)))
+        self.sessions = dates[-90:] + [self.today]
+        self.recent = self.sessions[-10:]
+        self.prices = {"sh000300": ("fixture", dict(zip(dates, self.series["prices"])))}
+
+    def replay(self):
+        return replay_index(self.series, self.sessions, self.recent, self.prices, self.today)
+
+    def test_rolling_windows_years_and_staggered_offsets_account_for_each_start_once(self):
+        r = self.replay()
+        self.assertEqual(r["checked"], 9)
+        self.assertEqual(r["first"], self.series["dates"][59])
+        self.assertEqual(r["last"], self.series["dates"][-6])
+        self.assertEqual(r["through"], self.series["dates"][-1])
+        self.assertEqual([p["scored"] for p in r["phases"]], [108, 107, 107, 107, 107])
+        for field in ("bullish", "bull_hits", "hits", "scored", "baseline"):
+            self.assertEqual(r["total"][field], 536)
+            self.assertEqual(sum(y[field] for y in r["years"]), 536)
+        self.assertEqual(r["years"][0]["scored"], sum(
+            d.startswith(r["years"][0]["year"]) for d in self.series["dates"][59:-5]
+        ))
+
+    def test_downtrend_flat_and_mixed_samples_use_the_same_denominator(self):
+        bars = self.series["prices"]
+        bars.reverse()
+        self.prices["sh000300"][1].update(zip(self.series["dates"], bars))
+        r = self.replay()["total"]
+        self.assertEqual((r["bearish"], r["bear_hits"], r["baseline"]), (536, 536, 0))
+        bars[:65] = [100] * 65
+        r = self.replay()["total"]
+        self.assertGreaterEqual(r["mixed"], 6)
+        self.assertEqual(r["scored"] + r["mixed"] + r["flat"], 536)
+        self.assertEqual(r["scored"], r["bullish"] + r["bearish"])
+        self.assertEqual(r["hits"], r["bull_hits"] + r["bear_hits"])
+
+    def test_last_outcome_cannot_change_its_signal_or_earlier_windows(self):
+        before = self.replay()
+        day = self.series["dates"][-1]
+        for value, flat, hits in [(1594, 1, 535), (1, 0, 535)]:
+            self.series["prices"][-1] = self.prices["sh000300"][1][day] = value
+            after = self.replay()
+            self.assertEqual(after["phases"][1:], before["phases"][1:])
+            self.assertEqual(after["total"]["flat"], flat)
+            self.assertEqual(after["total"]["hits"], hits)
+            self.assertEqual(after["total"]["bearish"], 0)
+
+    def test_rejects_wrong_symbol_calendar_or_nonpositive_price(self):
+        for change in [
+            dict(code="000001"), dict(kind="fund"), dict(dates=self.series["dates"][1:]),
+            dict(dates=self.series["dates"][:-1] + [self.today]),
+            dict(prices=[0] + self.series["prices"][1:]),
+        ]:
+            with self.assertRaises(ValueError):
+                replay_index({**self.series, **change}, self.sessions, self.recent, self.prices, self.today)
+
+    def test_price_disagreement_fails_audit_and_feed_outage_leaves_review_available(self):
+        from scripts.audit_investment import evaluate
+
+        self.series["prices"][-1] += 1
+        result = self.replay()
+        self.assertEqual(result, dict(status="mismatch", dates=self.recent[-2:-1]))
+        audit = dict(rows=[], services={"desk": True}, tests={"web": True}, invalid_ids=[])
+        self.assertEqual(evaluate(dict(audit, index_replay=result)), "failed")
+        with patch("src.services.scenario_prices.load_series", side_effect=ValueError("private detail")):
+            result = _historical_check(self.sessions, self.recent, self.prices, self.now)
+        self.assertEqual(result, dict(status="unavailable"))
+        self.assertEqual(evaluate(dict(audit, index_replay=result)), "review")
