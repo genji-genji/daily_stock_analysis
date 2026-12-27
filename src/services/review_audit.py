@@ -2,6 +2,7 @@
 
 import json
 import math
+import sys
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -46,6 +47,11 @@ def fetch_prices():
     return prices
 
 
+def _above_average(value, average):
+    # Allow only rounding noise from summing up to 60 positive closes.
+    return value > average and not math.isclose(value, average, rel_tol=64 * sys.float_info.epsilon)
+
+
 def build(day, sessions, prices, now):
     dates = sessions[:sessions.index(day)+1][-60:]
     if len(dates) != 60:
@@ -64,14 +70,15 @@ def build(day, sessions, prices, now):
     strongest = max(indices, key=lambda i: i["change_pct"])
     weakest = min(indices, key=lambda i: i["change_pct"])
     up = sum(i["change"] > 0 for i in indices)
-    above = sum(i["current"] > i["ma20"] for i in indices)
+    above = sum(_above_average(i["current"], i["ma20"]) for i in indices)
     title = f"{day} A股收盘复盘（事后补录）"
     body = "\n".join([
         f"## {title}", "", f"> {now.isoformat(timespec='seconds')} 生成，仅使用截至该日的历史日线。",
         "", f"四个指数中 {up} 个上涨，{above} 个收于各自 20 日均线上方。指数样本不能代表全市场上涨家数。",
         "", *lines, "",
-        f"当日相对较强为{strongest['name']}，相对较弱为{weakest['name']}，"
-        f"涨跌幅相差 {strongest['change_pct']-weakest['change_pct']:.2f} 个百分点。",
+        ("四个指数当日涨跌幅相同。" if strongest["change_pct"] == weakest["change_pct"] else
+         f"当日相对较强为{strongest['name']}，相对较弱为{weakest['name']}，"
+         f"涨跌幅相差 {strongest['change_pct']-weakest['change_pct']:.2f} 个百分点。"),
         "", "### 复盘练习", "",
         "日涨跌幅比较前收盘，均线位置比较过去一段时间的平均收盘。找一找，当天上涨的指数是否都站上了 20 日线？",
         "", "### 资料边界", "",
@@ -167,9 +174,9 @@ def _direction(sample):
     """Use only the sixty closes known on the signal day, including that close."""
     close = sample[-1]
     fast, slow = sum(sample[-20:])/20, sum(sample)/60
-    if close > fast > slow:
+    if _above_average(close, fast) and _above_average(fast, slow):
         return 1
-    if close < fast < slow:
+    if _above_average(fast, close) and _above_average(slow, fast):
         return -1
     return 0
 

@@ -1,4 +1,6 @@
-// Standalone so the browser and offline verification use identical execution rules.
+// Explicit extension keeps the same rules usable directly in offline Node checks.
+import { movingAveragesAt } from './movingAverages.ts';
+
 export interface Series {
   code: string;
   kind: 'fund' | 'stock' | 'index';
@@ -71,16 +73,6 @@ export function readSnapshot(raw: string): Snapshot {
 const horizon = 60;
 const mean = (a: number[]) => a.reduce((v, x) => v + x, 0) / a.length;
 const change = (p: number[], i: number, n: number) => p[i] / p[i - n] - 1;
-const ma = (p: number[], i: number, n: number) => mean(p.slice(i - n + 1, i + 1));
-
-function alignment(p: number[], i: number): 'rising' | 'falling' | 'mixed' {
-  const fast = ma(p, i, 20), slow = ma(p, i, 60);
-  // Summing identical decimal NAVs can leave tiny differences between averages.
-  const tolerance = Math.max(p[i], fast, slow) * Number.EPSILON * 64;
-  if (p[i] - fast > tolerance && fast - slow > tolerance) return 'rising';
-  if (fast - p[i] > tolerance && slow - fast > tolerance) return 'falling';
-  return 'mixed';
-}
 
 function centeredReturns(p: number[]) {
   const moves = p.slice(-60).map((v, j) => v / p[p.length - 61 + j] - 1);
@@ -146,10 +138,11 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     s.prices.some(v => !Number.isFinite(v) || v <= 0))) throw new Error('Series mismatch');
 
   const prices = data.map(s => s.prices);
-  const states = prices.map(a => alignment(a, last));
+  const averages = prices.map(a => movingAveragesAt(a, last));
+  const states = averages.map(a => a.state);
   const metrics = data.map(({prices: a, code, name, source}, k) => ({
-    code, name, source, price: a[last], ma20: ma(a, last, 20), ma60: ma(a, last, 60),
-    move20: change(a, last, 20), move60: change(a, last, 60), weak: states[k] === 'falling', state: states[k],
+    code, name, source, price: a[last], ...averages[k],
+    move20: change(a, last, 20), move60: change(a, last, 60), weak: states[k] === 'falling',
     impact: k < 3 ? change(a, last, 60) * p.values[k] : null,
   }));
   const [a, b] = prices.map(centeredReturns);
@@ -182,7 +175,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
       group.windows++;
       years.set(year, group);
     }
-    const order = start >= 59 ? [0, 1, 3].map(k => alignment(prices[k], start)) : [];
+    const order = start >= 59 ? [0, 1, 3].map(k => movingAveragesAt(prices[k], start).state) : [];
     const allWeak = order.length > 0 && order.every(v => v === 'falling');
     const similar = order[0] === states[0] && order[1] === states[1] && order[2] === states[3];
     let match: MatchedWindow | undefined;

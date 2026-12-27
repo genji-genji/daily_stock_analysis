@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import PracticeTrend from './PracticeTrend';
 import { stocksApi, type StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { trendOf } from '../utils/investment';
@@ -83,6 +84,7 @@ export default function HistoryPractice({initialCode}:{initialCode:string}) {
         })}
         <p className="text-sm">{t('变化率按后续收盘价除以观察日收盘价再减一计算。按可用日线计数，停牌或缺价可能拉长间隔。未计交易成本，单次结果不能证明规律。',
           'Change is later close divided by observation close minus one. Missing bars can extend the interval. Costs excluded. One result cannot establish a pattern.')}</p>
+        <PracticeTrend bars={session.data.slice(end-60,end+20)}/>
         <PracticeRisk bars={session.data.slice(end-1,end+20)}/>
         {end+120 <= session.data.length ? <button className={button} onClick={() => {
           setEnd(end+60); setGuess(undefined); window.scrollTo(0,0);

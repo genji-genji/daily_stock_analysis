@@ -830,6 +830,47 @@ test('answer unlocks a position sizing replay without exposing later prices on r
   expect(calls).toBe(1);
 });
 
+test('practice compares moving averages only after answering and retains the original counterexample', async ({page}) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  let calls = 0;
+  const data = Array.from({length:120},(_,i)=>{
+    const close = i<60 ? 10+i/10 : i<65 ? 16 : i<80 ? 14.1 : 17;
+    return {date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+      open:close,high:close,low:close,close,volume:100};
+  });
+  await page.route('**/stocks/*/history?*',route=>{
+    calls++;
+    return route.fulfill({json:{stock_code:'600010',period:'daily',data}});
+  });
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  await page.getByRole('button',{name:'历史行情练习'}).click();
+  const code = page.getByLabel('练习代码');
+  await code.fill('600010');
+  await page.getByText('开始练习').click();
+  await expect(page.getByText(/观察截至 2025-03-01/)).toBeVisible();
+  const result = page.getByRole('region',{name:'均线排列能延续吗？'});
+  await expect(page.getByText(/均线排列能延续吗|2025-03-07|反例/)).toHaveCount(0);
+  await page.getByRole('button',{name:'更高',exact:true}).click();
+  await expect(result).toContainText('2025-03-01 · 多头 · 收盘 > MA20 > MA60');
+  await expect(result).toContainText('第 5 根 · 符合假设 / 第 20 根 · 反例');
+  await expect(result).toContainText('首次变化 · 2025-03-07 · 多头 → 分化');
+  await expect(page.getByText(/2025-03-21.*判断不符/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await page.getByText('保存本题').click();
+  await code.fill('600011');
+  await page.getByText('只看错题').click();
+  await page.getByText('对照原答案').click();
+  await expect(result).toContainText('首次变化 · 2025-03-07 · 多头 → 分化');
+  await page.getByText('重练本题').click();
+  await expect(page.getByText(/均线排列能延续吗|2025-03-07|反例/)).toHaveCount(0);
+  await page.getByRole('button',{name:'更低',exact:true}).click();
+  await expect(result).toContainText('第 5 根 · 符合假设 / 第 20 根 · 反例');
+  await expect(page.getByText('练习本 · 1 · 错题 1')).toBeVisible();
+  expect(calls).toBe(1);
+});
+
 test('historical exercise hides later dates and advances without fetching again', async ({page}) => {
   const url = new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');

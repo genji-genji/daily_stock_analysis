@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { StockKLineItem } from '../api/stocks';
+import { compareWithAverage } from '../utils/movingAverages';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 
 function mean(values:(number | null | undefined)[], count:number) {
@@ -24,6 +25,7 @@ export default function CandlePractice({bars}:{bars:StockKLineItem[]}) {
   const old = mean(recent.slice(0,-1),20);
   const volume = mean([bar.volume],1);
   const average = mean(bars.slice(-6,-1).map(b => b.volume),5);
+  const activity = volume && average ? compareWithAverage(volume,average) : 0;
   const options = [t('下降','Falling'),t('不变','Flat'),t('上升','Rising')];
   const change = removed ? bar.close-removed.close : 0;
   const delta = change/20;
@@ -33,8 +35,8 @@ export default function CandlePractice({bars}:{bars:StockKLineItem[]}) {
     <h4 className="font-semibold">{t('量价与均线练习','Volume and moving averages')} · {bar.date}</h4>
     {volume && average ? <>
       <p>{t('当日成交量 ÷ 此前 5 根均量','Volume ÷ prior five-bar average')} = {fmt(volume)} ÷ {fmt(average)} ≈ {(volume/average).toFixed(2)}×</p>
-      <p>{volume > average ? t('成交量高于前五根均量','Above average volume') :
-        volume < average ? t('成交量低于前五根均量','Below average volume') : t('成交量与均量相同','Average volume')}
+      <p>{activity > 0 ? t('成交量高于前五根均量','Above average volume') :
+        activity < 0 ? t('成交量低于前五根均量','Below average volume') : t('成交量与均量相同','Average volume')}
         {' · '}{!Number.isFinite(previous.close) || previous.close <= 0 ? t('缺少前收','Previous close unavailable') :
           bar.close > previous.close ? t('收盘较前一根上涨','Close rose') :
           bar.close < previous.close ? t('收盘较前一根下跌','Close fell') : t('收盘持平','Close unchanged')}</p>
@@ -51,7 +53,7 @@ export default function CandlePractice({bars}:{bars:StockKLineItem[]}) {
       {guess !== undefined && <div role="status" className="space-y-1">
         <p>{guess === Math.sign(change)+1 ? t('答对了','Correct') : t('再看移出的价格','Check the removed close')}
           {' · '}MA20 {options[Math.sign(change)+1]} · ({bar.close} − {removed.close}) ÷ 20 = {fmt(delta)}</p>
-        <p>MA20 ≈ {fmt(ma)} · {Math.abs(bar.close-ma)<1e-9 ? t('收盘等于均线','Close at MA20') :
+        <p>MA20 ≈ {fmt(ma)} · {compareWithAverage(bar.close,ma)===0 ? t('收盘等于均线','Close at MA20') :
           bar.close > ma ? t('收盘高于均线','Close above MA20') : t('收盘低于均线','Close below MA20')}</p>
         <p>{t('均线方向看新加入与移出的收盘价。股价在均线上方，均线也可能下降。',
           'MA direction depends on the incoming and outgoing closes. Price can sit above a falling average.')}</p>

@@ -26,6 +26,23 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(compare(payload, payload))
         self.assertFalse(compare({"indices": []}, payload))
 
+    def test_equal_decimal_averages_neither_score_nor_count_as_above(self):
+        for (_, bars), flat in zip(self.prices.values(), [7.46, 9.13, 9.14, 9.12]):
+            bars.update(dict.fromkeys(self.sessions, flat))
+            bars[self.sessions[-1]] += 1
+        payload = build(self.day, self.sessions, self.prices, self.now)
+        self.assertIn("四个指数当日涨跌幅相同", payload["markdown_report"])
+        self.assertIn("0 个收于各自 20 日均线上方", payload["markdown_report"])
+        result = trend_check(self.sessions[-1:], self.sessions, self.prices)
+        self.assertEqual((result["mixed"], result["scored"]), (4, 0))
+
+    def test_one_tick_counts_even_if_the_displayed_averages_round_to_the_same_value(self):
+        for _, bars in self.prices.values():
+            bars.update(dict.fromkeys(self.sessions, 9.13))
+            bars[self.sessions[-6]] = 9.14
+        result = trend_check(self.sessions[-1:], self.sessions, self.prices)
+        self.assertEqual((result["scored"], result["mixed"], result["hits"]), (4, 0, 0))
+
     def test_missing_session_not_substituted(self):
         del self.prices["sh000001"][1][self.sessions[-4]]
         with self.assertRaises(KeyError):
@@ -250,6 +267,14 @@ class IndexReplayTests(unittest.TestCase):
         self.assertEqual(r["years"][0]["scored"], sum(
             d.startswith(r["years"][0]["year"]) for d in self.series["dates"][59:-5]
         ))
+
+    def test_decimal_ties_do_not_create_directions_in_the_long_replay(self):
+        # The final completed signal has equal MA20 and MA60 of 8.61.
+        self.series["prices"] = [8.61] * 593 + [8.60, 8.62] + [8.61] * 5
+        self.prices["sh000300"][1].update(zip(self.series["dates"], self.series["prices"]))
+        total = self.replay()["total"]
+        # Only the dip at index 593 has strict ordering.
+        self.assertEqual((total["mixed"], total["flat"], total["scored"]), (535, 0, 1))
 
     def test_downtrend_flat_and_mixed_samples_use_the_same_denominator(self):
         bars = self.series["prices"]

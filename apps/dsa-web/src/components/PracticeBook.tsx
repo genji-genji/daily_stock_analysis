@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import PracticeTrend from './PracticeTrend';
 import type { StockHistoryResponse, StockKLineItem } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { practicePath } from '../utils/pricePath';
@@ -75,6 +76,7 @@ export default function PracticeBook({history,end,guess,busy,onRetry}:{
         <p>{identity(a)}</p>
         <details><summary>{t('对照原答案','Compare answers')}</summary>
           <p>{t('原判断','Original')} {labels[a.guess]} · {t('实际','Actual')} {labels[outcome(a)]}</p>
+          <PracticeTrend bars={a.history.data.slice(end-60,end+20)}/>
           <p>{t('前 20 根 · 个股相对起点最大亏损','First 20 bars · Stock loss from start')}
             {' '}{(100*path.loss).toFixed(2)}% · {t('最大回撤','Max drawdown')} {(100*(path.worst?.drop ?? 0)).toFixed(2)}%</p>
         </details>

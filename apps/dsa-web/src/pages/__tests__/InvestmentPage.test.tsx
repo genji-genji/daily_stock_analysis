@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { stocksApi } from '../../api/stocks';
 import NoticeReview from '../../components/NoticeReview';
+import PracticeTrend from '../../components/PracticeTrend';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
 import { trendOf } from '../../utils/investment';
@@ -33,6 +34,20 @@ it('rejects short, duplicate and invalid series and sorts daily data', () => {
   expect(trendOf([...bars.slice(1),bars[1]])).toBeNull();
   expect(trendOf([...bars.slice(1),{...bars[0],close:NaN}])).toBeNull();
   expect(trendOf([...bars].reverse())).toMatchObject({ma20:50.5,ma60:30.5,state:'rising'});
+});
+
+it('requires strict moving-average order even when decimal closes accumulate rounding noise', () => {
+  const state = (closes:number[]) => trendOf(bars.map((b,i) => ({...b,close:closes[i]})))?.state;
+  for (const price of [9.11,9.12,9.13,9.14]) {
+    expect(state(Array(60).fill(price))).toBe('mixed');
+    expect(state([...Array(40).fill(8),...Array(20).fill(price)])).toBe('mixed');
+    expect(state([...Array(40).fill(11),...Array(20).fill(price)])).toBe('mixed');
+    expect(state([...Array(59).fill(price),price+0.01])).toBe('rising');
+    expect(state([...Array(59).fill(price),price-0.01])).toBe('falling');
+  }
+  // Equal averages with a genuinely higher last close, and vice versa.
+  for (const shift of [-0.01,0.01])
+    expect(state([...Array(58).fill(9.13),9.13-shift,9.13+shift])).toBe('mixed');
 });
 
 it('keeps candidate research usable if risk data fails', async () => {
@@ -261,6 +276,24 @@ it('withholds later closes and the live desk until the historical answer', async
     fireEvent.click(screen.getByText('返回研究页'));
     expect(screen.getByRole('heading',{name:'持仓概览'})).toBeVisible();
   } finally { history.mockRestore(); }
+});
+
+it('checks the initial ordering at distinct horizons without using later bars to date a change', () => {
+  const exercise = (prices:number[]) => <PracticeTrend bars={prices.map((close,i) => ({
+    date: new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),open:close,high:close,low:close,close,
+  }))}/>;
+  const falling = Array.from({length:60},(_,i) => 100-i);
+  const view = render(exercise([...falling,...Array(5).fill(40),...Array(15).fill(61)]));
+  expect(screen.getByText(/2025-03-01 · 空头 · 收盘 < MA20 < MA60/)).toBeVisible();
+  expect(screen.getByText(/第 5 根 · 符合假设 .*第 20 根 · 反例/)).toBeVisible();
+  expect(screen.getByText(/首次变化 · 2025-03-07 · 空头 → 分化/)).toBeVisible();
+  view.rerender(exercise([...falling,...Array(5).fill(41),...Array(15).fill(40)]));
+  expect(screen.getByText(/第 5 根 · 持平，未验证方向 .*第 20 根 · 符合假设/)).toBeVisible();
+  expect(screen.getByText(/后续 20 根均保持原排列/)).toBeVisible();
+  view.rerender(exercise([...Array(60).fill(9.11),...Array(20).fill(9.12)]));
+  expect(screen.getByText(/分化不代表预测持平/)).toBeVisible();
+  expect(screen.queryByText(/符合假设|反例/)).toBeNull();
+  expect(screen.getByText(/首次变化 · 2025-03-02 · 分化 → 多头/)).toBeVisible();
 });
 
 it('rejects a duplicate date in the hidden practice window', async () => {
