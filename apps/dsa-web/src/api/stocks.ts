@@ -1,6 +1,8 @@
 import apiClient from './index';
 import { toCamelCase } from './utils';
 import { resolveActiveUiLanguage } from '../utils/format';
+import { prepareBenchmark } from '../utils/decisionReview';
+import type { Series } from '../utils/portfolioScenarios';
 
 export type ExtractItem = {
   code?: string | null;
@@ -55,6 +57,12 @@ export type NoticePage = {
 };
 
 export const stocksApi = {
+  async getDecisionBenchmark() {
+    const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
+    const {data} = await apiClient.get<Series>('/api/v1/stocks/000300/scenario-prices', {params:{kind:'index'}});
+    return prepareBenchmark(data,today);
+  },
+
   async getNotices(code:string): Promise<NoticePage> {
     const response = await apiClient.get<Record<string,unknown>>(
       '/api/v1/stocks/' + encodeURIComponent(code) + '/investment-notices', {timeout:18000},

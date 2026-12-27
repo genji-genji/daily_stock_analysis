@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { stocksApi, type StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { summarizeDecisions } from '../utils/decisionReview';
+import { summarizeDecisions, type DecisionBenchmark } from '../utils/decisionReview';
 import type { Decision } from './DecisionJournal';
 
 export default function DecisionSummary({entries}:{entries:Decision[]}) {
@@ -10,13 +10,13 @@ export default function DecisionSummary({entries}:{entries:Decision[]}) {
   const [cost,setCost] = useState('0');
   const [busy,setBusy] = useState(false);
   const [failed,setFailed] = useState(false);
-  const [sample,setSample] = useState<{stocks:Map<string,StockHistoryResponse>; index:StockHistoryResponse; today:string}>();
+  const [sample,setSample] = useState<{stocks:Map<string,StockHistoryResponse>; index:DecisionBenchmark}>();
   const active = useRef(false);
   useEffect(() => () => { active.current = false; },[]);
   const codes = [...new Set(entries.map(d => d.code))].slice(0,5);
   const selected = entries.filter(d => codes.includes(d.code));
   const valid = cost.trim() !== '' && Number(cost) >= 0 && Number(cost) <= 10000;
-  const report = sample && valid && summarizeDecisions(selected,sample.stocks,sample.index,sample.today,Number(cost));
+  const report = sample && valid && summarizeDecisions(selected,sample.stocks,sample.index,Number(cost));
 
   async function load() {
     if (active.current) return;
@@ -25,16 +25,14 @@ export default function DecisionSummary({entries}:{entries:Decision[]}) {
     setFailed(false);
     setSample(undefined);
     try {
-      const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Shanghai'}).format(new Date());
-      const index = await stocksApi.getHistory('sh000300',365);
-      if (index.stockCode !== 'sh000300' || index.stockName !== '沪深300' || !index.data.length) throw Error();
+      const index = await stocksApi.getDecisionBenchmark();
       const stocks = new Map<string,StockHistoryResponse>();
       for (const code of codes) {
         if (!active.current) return;
         const data = await stocksApi.getHistory(code,365).catch(() => undefined);
         if (data) stocks.set(code,data);
       }
-      setSample({stocks,index,today});
+      setSample({stocks,index});
     } catch { setFailed(true); }
     finally { active.current = false; setBusy(false); }
   }
@@ -42,14 +40,16 @@ export default function DecisionSummary({entries}:{entries:Decision[]}) {
     <button disabled={busy} className="rounded-lg border border-border px-3 py-2" onClick={load}>
       {busy ? t('正在汇总…','Checking…') : t('汇总留档表现','Review journal')}</button>
     <p>{t('最近留档的最多五只股票','Up to five recently recorded stocks')} · {codes.join(' · ')} ({selected.length}/{entries.length})</p>
-    {failed && <p role="alert">{t('沪深300数据不可用，请稍后重试。','CSI 300 unavailable. Retry later.')}</p>}
+    {failed && <p role="alert">{t('无法核实交易日历或沪深300连续 600 个收盘，已暂停汇总。','Exchange calendar or 600 CSI 300 closes unavailable. Summary paused.')}</p>}
     {sample && <>
       <label>{t('汇总往返成本（基点）','Summary round-trip cost (bps)')}
         <input type="number" min="0" max="10000" step="any" value={cost} onChange={e => setCost(e.target.value)}
           className="mx-2 w-24 rounded border border-border bg-transparent p-1" /></label>
       {!valid && <p>{t('请输入 0 到 10000','Enter 0 to 10000')}</p>}
     </>}
-    {report && <>
+    {sample && report && <>
+      <p>{t('沪深300 · 交易所日历核对 600 个收盘','CSI 300 · 600 closes aligned to the exchange calendar')} · {sample.index.source}</p>
+      {report.skippedStarts > 0 && <p>{t('因个股缺价而延后或尚未确定起点的记录（已去重）','Unique decisions with a delayed or unconfirmed start due to missing stock prices')} {report.skippedStarts}</p>}
       <p>{t('基准截至','Index through')} {report.through || '—'} · {t('重复剔除','Duplicates')} {report.duplicate} ·
         {t('行情不可用或窗口不足','Unavailable or truncated')} {report.unavailable}</p>
       <p>{t('同股同起点只计最早判断。相符率排除持平。平均超额按个股扣费收益减沪深300计算，包含预期跑输的判断。周期可能重叠。',

@@ -618,13 +618,26 @@ test('decision review uses Shanghai recording day and reprices costs locally', a
     invalidation:'样本',due:'2025-02-01',benchmark:'sh000300',view:'above',adjustment:'unknown',source:'test',
   }])));
   let calls = 0;
+  let gap = 0;
+  let missingIndex = false;
+  const days = [2,3,6,7,8,9,10,13];
+  const jan = (n:number) => '2025-01-'+String(n).padStart(2,'0');
+  const earlier = Array.from({length:592},(_,i)=>new Date(Date.UTC(2025,0,i-590)).toISOString().slice(0,10));
   await page.route('**/stocks/*/history?*',route => {
     calls++;
-    const index = route.request().url().includes('sh000300');
-    return route.fulfill({json:{stock_code:index?'sh000300':'000001',stock_name:index?'沪深300':'样本',
-      period:'daily',data:[2,3,6,7,8,9,10].map(n => ({
-        date:'2025-01-'+String(n).padStart(2,'0'),close:!index && n===10 ? 110 : 100,
+    expect(route.request().url()).toContain('/stocks/000001/history?');
+    return route.fulfill({json:{stock_code:'000001',stock_name:'样本',
+      period:'daily',data:days.filter(n=>n!==gap).map(n => ({
+        date:jan(n),close:n===10 ? 110 : 100,
       }))}});
+  });
+  await page.route('**/stocks/000300/scenario-prices?*',route => {
+    calls++;
+    expect(new URL(route.request().url()).search).toBe('?kind=index');
+    expect(route.request().postData()).toBeNull();
+    const dates = [...earlier,...days.filter(n=>!missingIndex || n!==8).map(jan)];
+    return route.fulfill({json:{kind:'index',code:'000300',name:'沪深300',source:'fixture',
+      dates,prices:dates.map(()=>100)}});
   });
   await page.goto(url.href);
   await page.locator('#journal summary').click();
@@ -638,6 +651,29 @@ test('decision review uses Shanghai recording day and reprices costs locally', a
   await page.getByLabel('汇总往返成本（基点）').fill('20');
   await expect(page.getByText('平均超额 9.80 个百分点')).toBeVisible();
   expect(calls).toBe(4);
+  await expect(page.getByText(/交易所日历核对 600 个收盘.*fixture/)).toBeVisible();
+  gap=3;
+  await page.getByText('复盘相对表现').click();
+  await expect(page.getByText(/起点 2025-01-06/)).toBeVisible();
+  await expect(page.getByText(/留档后的前 1 个交易日缺少个股收盘价/)).toBeVisible();
+  await page.getByText('汇总留档表现').click();
+  await expect(page.getByText(/尚未确定起点的记录（已去重） 1/)).toBeVisible();
+  gap=8;
+  await page.getByText('复盘相对表现').click();
+  await expect(page.getByText(/首次缺价 2025-01-08.*不计分/)).toBeVisible();
+  await expect(page.getByText(/原定终点 2025-01-10/)).toBeVisible();
+  await page.getByText('汇总留档表现').click();
+  await expect(page.getByText(/持平 0.*待观察 0.*缺价 1/)).toBeVisible();
+  await page.setViewportSize({width:320,height:844});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  missingIndex=true;
+  await page.getByText('复盘相对表现').click();
+  await expect(page.getByText(/已暂停计分/)).toBeVisible();
+  await expect(page.getByText(/原定终点/)).toHaveCount(0);
+  await page.getByText('汇总留档表现').click();
+  await expect(page.getByText(/已暂停汇总/)).toBeVisible();
+  await expect(page.getByText(/平均超额/)).toHaveCount(0);
+  expect(calls).toBe(15);
 });
 
 test('candle lesson on a mobile viewport', async ({page}) => {
