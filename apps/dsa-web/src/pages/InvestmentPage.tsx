@@ -7,9 +7,9 @@ import { useUiLanguage } from '../contexts/UiLanguageContext';
 import DecisionJournal from '../components/DecisionJournal';
 import ReviewQuality from '../components/ReviewQuality';
 import PortfolioScenarios, { type ScenarioStudy } from '../components/PortfolioScenarios';
-import { RiskReadout } from '../components/RiskReviewPanel';
+import { RiskReadout, SnapshotAllocation, SnapshotStress } from '../components/RiskReviewPanel';
 import FundDisclosureReview from '../components/FundDisclosureReview';
-import { startReview, type RiskReview } from '../utils/riskReview';
+import { isEmptyLedger, startReview, type RiskReview } from '../utils/riskReview';
 import { LocalHoldings } from '../components/LocalHoldings';
 import { useLocalHoldings } from '../hooks/useLocalHoldings';
 import HistoryPractice from '../components/HistoryPractice';
@@ -125,6 +125,8 @@ export default function InvestmentPage() {
   const signals = chart?.value && trendOf(chart.value.data);
   const strategy = query.split(':')[0];
   const portfolio = account?.value;
+  const snapshotOnly = !!review && isEmptyLedger(portfolio);
+  const ledgerLabel = t('账户交易账本 · 与填报快照分开统计','Transaction ledger · Separate from the snapshot');
   const positions = portfolio?.accounts.flatMap(a => a.positions.map(p => ({...p, account: a.accountName, id: a.accountId})));
   const r = risks?.value;
   const checks = positions?.map(p => {
@@ -167,6 +169,13 @@ export default function InvestmentPage() {
     retry(v => v+1);
     select(code.replace(/^(sh|sz|bj)/i, '').replace(/\.(sh|sz|bj)$/i, ''));
   };
+  const openRisk = () => {
+    const panel = document.querySelector<HTMLDetailsElement>('#scenarios');
+    if (panel) panel.open = true;
+    const inputs = panel?.querySelector<HTMLDetailsElement>('#risk-review details');
+    if (inputs) inputs.open = true;
+    document.getElementById('risk-review')?.scrollIntoView();
+  };
   const toggle = () => {
     const next = watch.includes(symbol) ? watch.filter(c => c !== symbol) : [...watch, symbol];
     setWatch(next);
@@ -203,11 +212,7 @@ export default function InvestmentPage() {
       {brief && <div className="mt-3 space-y-2 text-sm">
         {review && <div className="rounded-xl border border-border p-3">
           <RiskReadout review={review} today={today}/>
-          <button className="underline" onClick={() => {
-            const panel = document.querySelector<HTMLDetailsElement>('#scenarios');
-            if (panel) panel.open = true;
-            document.getElementById('risk-review')?.scrollIntoView();
-          }}>{t('检查本机快照与出入金','Review local snapshot and cash flows')}</button>
+          <button className="underline" onClick={openRisk}>{t('检查本机快照与出入金','Review local snapshot and cash flows')}</button>
           <p className="mt-2 border-t border-border pt-2">{t('快照个股','Snapshot stock')} · {review.origin.codes[2]}</p>
           <p className={muted}>{t('增发可能改变每股指标，分红需核对登记日和到账记录。标题匹配不代表利好或利空。',
             'Issuance may change per-share metrics. Check dividend record dates and receipts. Title matches do not imply direction.')}</p>
@@ -227,17 +232,23 @@ export default function InvestmentPage() {
           <a href="#desk-screen" className="underline">{t('核对筛选样本与排序','Check sample and ranking')}</a>
         </> : <>
           <h3>{t('收盘后核对估值与回撤','Review valuation and drawdown')}</h3>
-          {checks && portfolio && <>
-            <p>{t('当日有效报价记录','Non-stale prices dated today')} {dated?.length}/{checks.length}
-              {' · '}{t('浮动盈亏（持仓累计）','Unrealized P&L since entry')} {portfolio.currency} {portfolio.unrealizedPnl?.toLocaleString() ?? '—'}</p>
-            {checks.length !== dated?.length && <p>{t('部分报价缺失、滞后或日期不符，请先核对估值。',
-              'Check missing, stale or differently dated prices before reviewing valuation.')}</p>}
+          {snapshotOnly ? <p>{t(
+            '交易账本尚无账户。仅凭填报快照无法核实盘后盈亏与组合回撤。',
+            'No ledger accounts. The snapshot alone cannot establish closing P/L or drawdown.')}</p> : <>
+            {review && <p className={muted}>{ledgerLabel}</p>}
+            {review && checks?.length === 0 ? <p>{t('交易账本暂无证券报价记录。','No ledger securities to price.')}</p> : checks && portfolio && <>
+              <p>{t('当日有效报价记录','Non-stale prices dated today')} {dated?.length}/{checks.length}
+                {' · '}{t('浮动盈亏（持仓累计）','Unrealized P&L since entry')} {portfolio.currency} {portfolio.unrealizedPnl?.toLocaleString() ?? '—'}</p>
+              {checks.length !== dated?.length && <p>{t('部分报价缺失、滞后或日期不符，请先核对估值。',
+                'Check missing, stale or differently dated prices before reviewing valuation.')}</p>}
+            </>}
+            <p>{t('组合当前回撤','Portfolio drawdown')} · {r?.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p>
           </>}
-          <p>{t('组合当前回撤','Portfolio drawdown')} · {r?.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p>
           <a href="#timing" className="underline">{t('核对自选日线','Check watchlist closes')} ({watch.length})</a>
         </>}
-        <p>{t('账户快照','Portfolio snapshot')} · {portfolio ? portfolio.asOf || '—' : account?.failed ? unavailable : loading}
-          {' · '}{t('风险报告','Risk report')} · {r ? r.asOf || '—' : risks?.failed ? unavailable : loading}</p>
+        {!snapshotOnly && <p>{t('账户快照','Portfolio snapshot')} · {portfolio ? portfolio.asOf || '—' : account?.failed ? unavailable : loading}
+          {' · '}{t('风险报告','Risk report')} · {r ? r.asOf || '—' : risks?.failed ? unavailable : loading}</p>}
+        {snapshotOnly && risks?.failed && <p role="alert">{t('交易账本风险报告不可用','Ledger risk report unavailable')}</p>}
         {portfolio && r && portfolio.asOf !== r.asOf && <p>{t('报告日期不一致，请刷新','Report dates differ. Refresh data.')}</p>}
         {flags.length > 0 && <p>{flags.join(' · ')}</p>}
         {issues?.slice(0,3).map(p => <button key={p.id + ':' + p.symbol} className="block text-left underline"
@@ -249,32 +260,45 @@ export default function InvestmentPage() {
       <section className={card}>
         <div className="flex justify-between"><h2>{t('持仓概览','Holdings')}</h2>
           <Link className="underline" to="/portfolio">{t('管理账户','Accounts')}</Link></div>
-        <label className="mt-2 flex items-center gap-2">
-          <input type="checkbox" checked={live} onChange={e => setLive(e.target.checked)} />
-          {t('尝试盘中报价（持仓与风险）','Try live prices for holdings and risk')}
-        </label>
-        <p className={muted}>{t('按需查询，可能回退至历史收盘价。独立自选请在下方检查日线。','On demand with close fallback. Check independent watchlist closes below.')}</p>
-        {portfolio ? <>
-          <div className="my-3 text-2xl tabular-nums">{portfolio.currency} {portfolio.totalEquity?.toLocaleString()}</div>
-          <p className={muted}>{portfolio.asOf} · {t('浮动盈亏','Unrealized')} {portfolio.unrealizedPnl?.toLocaleString()}</p>
-          {!positions?.length && <p>{t('暂无持仓，可在账户中录入交易。','No positions. Record trades in Accounts.')}</p>}
-          <div className="max-h-56 overflow-auto">{checks?.map(p => <div key={p.id + ':' + p.symbol} className={row}>
-            <button className="underline" onClick={() => pick(p.symbol)}>{p.symbol}</button>
-            <span className={muted}>{p.account} · {p.priceDate || '—'}</span>
-            <span>{p.missing ? t('缺少报价','Missing price') :
-              [p.priceSource === 'realtime_quote' ? t('盘中','Live') : p.priceSource === 'history_close' ?
-                t('收盘','Close') : t('来源未知','Unknown source'), p.currency, p.lastPrice].join(' ')}</span>
-            <span>{p.missing ? '—' : formatSignedPct(p.unrealizedPnlPct)} {p.priceStale && t('滞后','Stale')}</span>
-          </div>)}</div>
-        </> : <p className={muted}>{account?.failed ? failure : loading}</p>}
+        {review && <SnapshotAllocation review={review} today={today}/>}
+        {snapshotOnly ? <p className={muted}>{t(
+          '仅展示填报快照。交易账本尚无账户，盘中报价不会更新这些金额。',
+          'Reported values only. No ledger accounts. Live quotes do not update this snapshot.')}</p> : <>
+          {review && <h3 className="border-t border-border pt-3 text-sm font-medium">{ledgerLabel}</h3>}
+          <label className="mt-2 flex items-center gap-2">
+            <input type="checkbox" checked={live} onChange={e => setLive(e.target.checked)} />
+            {t('尝试盘中报价（持仓与风险）','Try live prices for holdings and risk')}
+          </label>
+          <p className={muted}>{t('按需查询，可能回退至历史收盘价。独立自选请在下方检查日线。','On demand with close fallback. Check independent watchlist closes below.')}</p>
+          {portfolio ? <>
+            <div className="my-3 text-2xl tabular-nums">{portfolio.currency} {portfolio.totalEquity?.toLocaleString()}</div>
+            <p className={muted}>{portfolio.asOf} · {t('浮动盈亏','Unrealized')} {portfolio.unrealizedPnl?.toLocaleString()}</p>
+            {!positions?.length && <p>{t('交易账本暂无证券持仓。','No securities in the transaction ledger.')}</p>}
+            <div className="max-h-56 overflow-auto">{checks?.map(p => <div key={p.id + ':' + p.symbol} className={row}>
+              <button className="underline" onClick={() => pick(p.symbol)}>{p.symbol}</button>
+              <span className={muted}>{p.account} · {p.priceDate || '—'}</span>
+              <span>{p.missing ? t('缺少报价','Missing price') :
+                [p.priceSource === 'realtime_quote' ? t('盘中','Live') : p.priceSource === 'history_close' ?
+                  t('收盘','Close') : t('来源未知','Unknown source'), p.currency, p.lastPrice].join(' ')}</span>
+              <span>{p.missing ? '—' : formatSignedPct(p.unrealizedPnlPct)} {p.priceStale && t('滞后','Stale')}</span>
+            </div>)}</div>
+          </> : <p className={muted}>{account?.failed ? failure : loading}</p>}
+        </>}
       </section>
       <section id="desk-risk" className={card + ' scroll-mt-20'}>
         <div className="flex justify-between"><h2>{t('风险复核','Risk checks')}</h2>
           <Link className="underline" to="/alerts">{t('预警管理','Alerts')}</Link></div>
-        {r ? <div className="my-4 grid grid-cols-2 gap-3">
+        {review && <>
+          <SnapshotStress review={review} today={today}/>
+          <button type="button" className="mb-3 text-sm underline" onClick={openRisk}>
+            {t('复核实际出入金与风险预算','Review actual flows and loss budget')}</button>
+          {!snapshotOnly && <h3 className="border-t border-border pt-3 text-sm font-medium">{ledgerLabel}</h3>}
+        </>}
+        {!r && <p>{risks?.failed ? failure : loading}</p>}
+        {r && !snapshotOnly && <div className="my-4 grid grid-cols-2 gap-3">
           <div>{t('当前回撤','Drawdown')}<p className="text-xl">{r.drawdown?.seriesPoints ? r.drawdown.currentDrawdownPct + '%' : '—'}</p></div>
           <div>{t('最大个股权重','Top weight')}<p className="text-xl">{r.concentration?.topWeightPct != null ? r.concentration.topWeightPct + '%' : '—'}</p></div>
-        </div> : <p>{risks?.failed ? failure : loading}</p>}
+        </div>}
         <div className="max-h-64 space-y-2 overflow-auto">
           {checks?.filter(p => p.warning).map(p =>
             <button key={p.id + ':' + p.symbol} onClick={() => pick(p.symbol)}
@@ -293,7 +317,7 @@ export default function InvestmentPage() {
           {t('到期复核','Reviews due')} · {due.map(n => <button key={n.code} className="mx-1 underline"
             onClick={() => pick(n.code, 'thesis-editor')}>{n.code}</button>)}</p>}
         {flags.map(flag => <p key={String(flag)} className="mt-2 rounded-lg bg-amber-500/10 p-2">{flag}</p>)}
-        <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>
+        {!snapshotOnly && <p className={muted}>{r?.asOf} · {t('仅显示接口已返回的风险项。数据缺失时无法排除风险。','Only reported risks are shown. Missing data can hide risks.')}</p>}
       </section>
       <section id="desk-screen" className={card + ' scroll-mt-20'}>
         <div className="flex items-center justify-between"><h2>{t('候选股票','Candidates')}</h2>

@@ -8,7 +8,9 @@ import type { ParsedApiError } from '../api/error';
 import { getParsedApiError } from '../api/error';
 import { ApiErrorAlert, Card, Badge, ConfirmDialog, EmptyState, InlineAlert, StatusDot } from '../components/common';
 import { PortfolioSignalSummary } from '../components/decision-signals/DecisionSignalDisplay';
-import PortfolioHoldings from '../components/LocalHoldings';
+import { LocalHoldings } from '../components/LocalHoldings';
+import { useLocalHoldings } from '../hooks/useLocalHoldings';
+import { isEmptyLedger } from '../utils/riskReview';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { formatUiText } from '../i18n/uiText';
 import { PORTFOLIO_TEXT } from '../locales/featureText';
@@ -788,6 +790,8 @@ const PortfolioPage: React.FC = () => {
   const analyzingPositionKeysRef = useRef<Set<string>>(new Set());
   const [analyzingPositionKeys, setAnalyzingPositionKeys] = useState<Record<string, boolean>>({});
   const hasAccounts = accounts.length > 0;
+  const local = useLocalHoldings();
+  const snapshotOnly = !!local.snapshot && !hasAccounts && isEmptyLedger(snapshot);
   const writableAccount = selectedAccount === 'all' ? undefined : accounts.find((item) => item.id === selectedAccount);
   const writableAccountId = writableAccount?.id;
   const tradeSubmitting = writableAccountId != null && Boolean(tradeSubmittingAccounts[writableAccountId]);
@@ -1851,7 +1855,9 @@ const PortfolioPage: React.FC = () => {
             </a>
           </nav>
         </div>
-        <PortfolioHoldings/>
+        <LocalHoldings source={local}/>
+        {local.snapshot && <h2 className="pt-3 font-semibold">
+          {language === 'en' ? 'Transaction ledger' : '账户交易账本'}</h2>}
         {hasAccounts ? (
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
             <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_220px_280px] gap-2 items-end">
@@ -1912,6 +1918,10 @@ const PortfolioPage: React.FC = () => {
               </div>
             </div>
           </div>
+        ) : snapshotOnly ? (
+          <p className="text-sm text-secondary">{language === 'en'
+            ? 'Your snapshot is shown above. Create an account below if you want to record transactions.'
+            : '上方已显示填报持仓。交易账本尚无账户，如需记录买卖，可在下方新建账户。'}</p>
         ) : (
           <InlineAlert
             variant="warning"
@@ -2036,6 +2046,7 @@ const PortfolioPage: React.FC = () => {
         />
       ) : null}
 
+      {!snapshotOnly && <>
       <section className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
         <Card variant="gradient" padding="md">
           <p className="text-xs text-secondary">{text.totalEquity}</p>
@@ -2319,6 +2330,7 @@ const PortfolioPage: React.FC = () => {
           </div>
         </Card>
       </section>
+      </>}
 
       <section className="grid grid-cols-1 xl:grid-cols-3 gap-3">
         <Card padding="md">

@@ -1,4 +1,13 @@
+import type { PortfolioSnapshotResponse } from '../types/portfolio';
 import type { Snapshot } from './portfolioScenarios';
+
+// Keep cash-only accounts, conflicting totals and incomplete responses visible.
+export function isEmptyLedger(p?: PortfolioSnapshotResponse | null) {
+  return p?.dataQuality === 'ok' && !p.limitations?.length && p.accountCount === 0 &&
+    p.accounts.length === 0 && p.totalCash === 0 && p.totalMarketValue === 0 &&
+    p.totalEquity === 0 && p.unrealizedPnl === 0 && p.realizedPnl === 0 &&
+    p.taxTotal === 0 && p.feeTotal === 0;
+}
 
 export function startReview(origin: Snapshot) {
   return {
@@ -51,7 +60,11 @@ export function reviewRisk(r: RiskReview, today: string) {
   const levels = thresholds.every((x): x is number => x !== null && x > 0 && x <= limit)
     ? Array.from(new Set(thresholds)).sort((a,b) => a-b) : null;
   const total = amount(r.total), inflow = amount(r.inflow), outflow = amount(r.outflow);
+  // Equal percentage shocks from the original snapshot. They do not use
+  // today's unconfirmed weights, simulated sales or a remaining loss budget.
+  const decline = (exposed: number) => limit <= exposed ? limit / exposed : null;
   const snapshot = {
+    fundsDecline: decline(funds), investedDecline: decline(funds + stock),
     baseline: baseline / 100, funds: funds / 100, stock: stock / 100, cash: cash / 100,
     coverage, reserveBalance, end, expired: !!end && end < today, levelsValid: levels !== null,
   };

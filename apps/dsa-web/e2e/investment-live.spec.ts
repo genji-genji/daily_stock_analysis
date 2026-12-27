@@ -58,6 +58,60 @@ test('local baseline populates both pages and deep links without account writes'
   expect(writes).toEqual([]);
 });
 
+test('an empty ledger never reports zero assets for a local snapshot', async ({page}) => {
+  const url = new URL('/portfolio', origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  const writes:string[] = [];
+  page.on('request', r => {
+    if (r.method() !== 'GET' || /scenario-prices|investment-evidence|fund-disclosure/.test(r.url()))
+      writes.push(r.method());
+  });
+  await page.route('**/portfolio/local-baseline', route => route.fulfill({json:{
+    positions:[{type:'fund',code:'111111',value:175},{type:'fund',code:'222222',value:225},
+      {type:'stock',code:'600010',value:100}], cash:125, additional_investment_loss_tolerance:40,
+    stress_horizon_months:2,
+  }}));
+  await page.route('**/portfolio/accounts?*', route => route.fulfill({json:{accounts:[]}}));
+  let funded=false;
+  await page.route('**/portfolio/snapshot?*', route => route.fulfill({json:{
+    as_of:'2025-01-09', currency:'CNY', account_count:funded ? 1 : 0, data_quality:'ok',
+    total_equity:funded ? 51 : 0, total_cash:funded ? 51 : 0, total_market_value:0,
+    unrealized_pnl:0, realized_pnl:0, fee_total:0, tax_total:0,
+    accounts:funded ? [{account_id:5,account_name:'示例',positions:[]}] : [],
+  }}));
+  await page.goto(url.href);
+  await expect(page.getByText(/上方已显示填报持仓/)).toBeVisible();
+  await expect(page.getByText('总权益',{exact:true})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'新建账户'})).toBeVisible();
+  await page.goto(url.origin+'/investment');
+  const allocation=page.getByText('持仓概览',{exact:true}).locator('xpath=ancestor::section[1]');
+  await expect(allocation).toContainText('填报快照 · 含现金 ¥625');
+  await expect(allocation).toContainText('¥400 · 64.00%');
+  await expect(allocation).not.toContainText('CNY 0');
+  await expect(allocation.getByRole('checkbox')).toHaveCount(0);
+  const risk=page.locator('#desk-risk');
+  await expect(risk).toContainText('仅两只基金同跌，个股不变 · ≈ 10.00%');
+  await expect(risk).toContainText('基金和个股同跌 · ≈ 8.00%');
+  await risk.getByRole('button',{name:'复核实际出入金与风险预算'}).click();
+  await expect(page.getByLabel('复核估值日')).toBeVisible();
+  await page.getByLabel('基金一市值').fill('66');
+  await expect(risk).toContainText('基金和个股同跌 · ≈ 8.00%');
+  await page.getByText('盘后简报',{exact:true}).click();
+  const brief=page.getByRole('region',{name:'站内简报'});
+  await expect(brief).toContainText('仅凭填报快照无法核实盘后盈亏与组合回撤');
+  await expect(brief).not.toContainText('浮动盈亏（持仓累计）');
+  await expect(brief).not.toContainText('0/0');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  funded=true;
+  await page.reload();
+  await expect(allocation).toContainText('填报快照 · 含现金 ¥625');
+  await expect(allocation).toContainText('账户交易账本 · 与填报快照分开统计');
+  await expect(allocation).toContainText('CNY 51');
+  await expect(allocation.getByRole('checkbox')).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test('snapshot valuation requests one public code and distinguishes stale and missing PB', async ({page}) => {
   const url = new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');

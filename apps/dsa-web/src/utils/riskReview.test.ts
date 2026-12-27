@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readSnapshot } from './portfolioScenarios';
-import { reviewRisk, startReview } from './riskReview';
+import { isEmptyLedger, reviewRisk, startReview } from './riskReview';
 
 const file = {
   positions: [
@@ -18,6 +18,28 @@ const complete = {...startReview(snapshot), asOf:'2024-02-28', total:'700', infl
 const today = '2024-02-29';
 
 describe('local risk review', () => {
+  it('only suppresses a verified empty ledger, never an unavailable or cash-only account', () => {
+    const empty = {accounts:[], accountCount:0, dataQuality:'ok', totalEquity:0, totalCash:0, totalMarketValue:0,
+      realizedPnl:0, unrealizedPnl:0, feeTotal:0, taxTotal:0, fxStale:false,
+      asOf:today, currency:'CNY', costMethod:'fifo' as const};
+    expect(isEmptyLedger(empty)).toBe(true);
+    expect(isEmptyLedger(undefined)).toBe(false);
+    for (const partial of [{accountCount:1}, {totalEquity:1}, {totalCash:1}, {totalMarketValue:1},
+      {dataQuality:'partial'}, {limitations:['stale']}, {dataQuality:undefined}, {unrealizedPnl:-1}])
+      expect(isEmptyLedger({...empty,...partial})).toBe(false);
+  });
+
+  it('keeps original loss sensitivity independent of actual flows, cash and prior losses', () => {
+    const r = reviewRisk(startReview(snapshot),today);
+    expect(r.assessment).toBeNull();
+    expect(r.fundsDecline).toBeCloseTo(30/341);
+    expect(r.investedDecline).toBeCloseTo(30/500);
+    expect(reviewRisk(complete,today).investedDecline).toBe(r.investedDecline);
+    const atLimit = reviewRisk({...complete,origin:{...snapshot,limit:500}},today);
+    expect(atLimit).toMatchObject({fundsDecline:null,investedDecline:1});
+    expect(reviewRisk({...complete,origin:{...snapshot,limit:501}},today).investedDecline).toBeNull();
+  });
+
   it('reconciles the original assets and separates cash runway from invested assets', () => {
     const r = reviewRisk(startReview(snapshot), today);
     expect(r).toMatchObject({baseline:650, funds:341, stock:159, cash:150,

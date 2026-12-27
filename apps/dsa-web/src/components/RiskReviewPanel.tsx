@@ -4,6 +4,44 @@ import { reviewRisk, type RiskReview } from '../utils/riskReview';
 type Props = { review: RiskReview; today: string };
 const yuan = (v: number) => '¥' + v.toLocaleString('en-US', {maximumFractionDigits: 2});
 
+const pct = (v: number) => (100 * v).toFixed(2) + '%';
+
+export function SnapshotAllocation({review, today}: Props) {
+  const {language} = useUiLanguage();
+  const t = (zh:string,en:string) => language === 'en' ? en : zh;
+  const s = reviewRisk(review,today);
+  const parts = [
+    {label:t('两只基金','Funds'), value:s.funds, color:'bg-teal-500'},
+    {label:t('直接持股','Direct stock'), value:s.stock, color:'bg-sky-500'},
+    {label:t('现金','Cash'), value:s.cash, color:'bg-amber-500'},
+  ];
+  return <div className="my-3 space-y-2 text-sm tabular-nums">
+    <p>{t('填报快照 · 含现金','Reported snapshot · Includes cash')} <strong>{yuan(s.baseline)}</strong></p>
+    <div aria-hidden="true" className="flex h-2 overflow-hidden rounded-full">
+      {parts.map(item => <span key={item.label} className={item.color} style={{width:pct(item.value/s.baseline)}}/>)}
+    </div>
+    {parts.map(item => <div key={item.label} className="flex flex-wrap items-center justify-between gap-1">
+      <span><span className={'mr-2 inline-block size-2 rounded-full ' + item.color}/>{item.label}</span>
+      <span>{yuan(item.value)} · {pct(item.value/s.baseline)}</span>
+    </div>)}
+  </div>;
+}
+
+export function SnapshotStress({review,today}: Props) {
+  const {language} = useUiLanguage();
+  const t = (zh:string,en:string) => language === 'en' ? en : zh;
+  const s = reviewRisk(review,today);
+  const format = (v:number|null) => v === null ? t('全损仍未触线','Even a total loss falls short') : '≈ ' + pct(v);
+  return <div className="my-3 space-y-2 text-sm tabular-nums">
+    <p>{t('静态压力测试 · 从填报起点新增亏损','Static stress · Additional loss from snapshot')} {yuan(review.origin.limit)}</p>
+    <p>{t('仅两只基金同跌，个股不变','Equal fund decline, stock flat')} · <strong>{format(s.fundsDecline)}</strong></p>
+    <p>{t('基金和个股同跌','Equal decline across funds and stock')} · <strong>{format(s.investedDecline)}</strong></p>
+    <p className="text-xs text-muted-foreground">{t(
+      '用原始亏损参考线除以假设下跌的持仓市值。现金不变，未计交易或出入金。只用于理解仓位影响，不能推算实际剩余预算或止损点。',
+      'Divide the original limit by the value exposed to each decline. Cash stays flat, with no trades or flows. This illustrates position size and cannot establish the current budget or a stop price.')}</p>
+  </div>;
+}
+
 export function RiskReadout({review, today}: Props) {
   const {language} = useUiLanguage();
   const t = (zh: string, en: string) => language === 'en' ? en : zh;

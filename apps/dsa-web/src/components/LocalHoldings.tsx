@@ -1,5 +1,5 @@
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { useLocalHoldings, type LocalSource } from '../hooks/useLocalHoldings';
+import type { LocalSource } from '../hooks/useLocalHoldings';
 import { SnapshotValuation } from './StockValuation';
 import { returnToBase } from '../utils/fundComparison';
 import type { Snapshot } from '../utils/portfolioScenarios';
@@ -55,9 +55,4 @@ export function LocalHoldings({source}:{source:LocalSource}) {
       {' · '}{t('按填报市值和收益展示，不随行情更新。与账户交易账本分开统计。',
         'Reported values and returns. Static and separate from the account ledger.')}</p>
   </section>;
-}
-
-export default function PortfolioHoldings() {
-  const source = useLocalHoldings();
-  return <LocalHoldings source={source}/>;
 }
