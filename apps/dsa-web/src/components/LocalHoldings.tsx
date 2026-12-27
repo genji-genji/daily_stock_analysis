@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { useLocalHoldings, type LocalSource } from '../hooks/useLocalHoldings';
+import { returnToBase } from '../utils/fundComparison';
 import type { Snapshot } from '../utils/portfolioScenarios';
 
 const money = (v:number) => '¥' + v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -7,15 +8,21 @@ const money = (v:number) => '¥' + v.toLocaleString('en-US',{minimumFractionDigi
 export function SnapshotPositions({snapshot:p, fundsOnly=false}:{snapshot:Snapshot; fundsOnly?:boolean}) {
   const {language} = useUiLanguage();
   const t = (zh:string,en:string) => language === 'en' ? en : zh;
+  const total = p.values.reduce((sum,value) => sum + value,p.cash);
   return <div className={'grid gap-2 tabular-nums [overflow-wrap:anywhere] ' +
     (fundsOnly ? 'sm:grid-cols-2' : 'sm:grid-cols-2 xl:grid-cols-4')}>
     {p.values.slice(0,fundsOnly ? 2 : 3).map((value,i) => {
       const row = p.labels[i];
+      const recovery = returnToBase(row.returnPct);
       return <div key={i} className="min-w-0 rounded-xl border border-border p-3">
         <p className="font-medium">{row.name || (i < 2 ? t('基金','Fund') : t('股票','Stock'))}</p>
         <p className="text-xs text-muted-foreground">{p.codes[i]}</p>
         <p className="my-1 text-lg font-semibold">{money(value)}</p>
         {row.returnPct !== null && <p>{t('持有收益率','Holding return')} {row.returnPct.toFixed(2)}%</p>}
+        {fundsOnly && <p className="text-xs">{t('占含现金总资产','Weight incl. cash')} {(100 * value / total).toFixed(2)}%
+          {' · '}{t('若再跌 1%，静态损失约','Loss on another 1% decline')} {money(value / 100)}</p>}
+        {fundsOnly && recovery !== null && <p className="mt-1 text-xs">{t('按填报收益率，回到原值需涨约',
+          'Gain to offset reported loss')} {recovery.toFixed(2)}%</p>}
         {row.profit !== null && <p>{t('持有收益','Holding P/L')} {money(row.profit)}</p>}
       </div>;
     })}

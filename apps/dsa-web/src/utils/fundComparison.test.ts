@@ -1,5 +1,5 @@
 import {expect, it} from 'vitest';
-import {compareFunds, verifyDisclosure, type FundDisclosure} from './fundComparison';
+import {compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure} from './fundComparison';
 
 const portfolio = {codes:['111111','222222','600011'], values:[120,180,40], cash:60, limit:50};
 const today = '2025-02-01';
@@ -48,4 +48,54 @@ it('rejects wrong funds, future dates, missing stocks, duplicate rows and incorr
     {code:'333333'}, {period:'2025-03-31'}, {checked:'2025-02-21'}, {stocks:d.stocks.slice(1)},
     {stocks:Array(10).fill(d.stocks[0])}, {total:12}, {industries:[{code:'C',name:'X',weight:Infinity}]},
   ]) expect(()=>verifyDisclosure({...d,...changed},d.code,today)).toThrow();
+});
+
+function daily() {
+  return {
+    kind:'fund' as const, source:'fixture', name:'Example', code:'111111',
+    dates:Array.from({length:600},(_,i) => new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10)),
+    prices:Array<number>(600).fill(100),
+  };
+}
+
+it('uses the first subsequent recovery of the worst episode, even with a higher later peak', () => {
+  const d = daily();
+  d.prices[538] = 900; // Excluded from the last 60 intervals.
+  d.prices[539] = 125;
+  d.prices[542] = 75;
+  d.prices[544] = 125;
+  d.prices.fill(150,590);
+  d.prices[599] = 120;
+  const r = fundDrawdown(d,d.code,today);
+  expect(r.worst).toEqual({peak:d.dates[539], trough:d.dates[542], drop:40, recovered:d.dates[544]});
+  expect(r.peakDate).toBe(d.dates[598]);
+  expect(r.below).toBeCloseTo(20);
+  expect(r.needed).toBeCloseTo(25);
+  expect(r.move20).toBeCloseTo(20);
+});
+
+it('does not match a trough to a later high or call a partial bounce a full recovery', () => {
+  const d = daily();
+  d.prices[539] = 30;
+  d.prices[598] = 60;
+  d.prices[599] = 80;
+  const r = fundDrawdown(d,d.code,today);
+  expect(r.worst).toEqual({peak:d.dates[597], trough:d.dates[598], drop:40, recovered:null});
+  expect(r.needed).toBeCloseTo(25);
+  d.prices.fill(100);
+  expect(fundDrawdown(d,d.code,today)).toMatchObject({worst:null, below:0, needed:0});
+});
+
+it('keeps simple reported loss arithmetic independent of market NAV history', () => {
+  expect(returnToBase(-20)).toBeCloseTo(25);
+  for (const value of [null,NaN,-101,-100,0,3]) expect(returnToBase(value)).toBeNull();
+});
+
+it('rejects misidentified, unfinished or corrupted series', () => {
+  const d = daily();
+  for (const invalid of [
+    {code:'222222'}, {kind:'stock' as const}, {dates:d.dates.slice(1)}, {source:''},
+    {dates:[...d.dates.slice(0,-1),today]}, {dates:[...d.dates.slice(0,-1),d.dates[598]]},
+    {dates:[...d.dates.slice(0,-1),'2024-11-31']}, {prices:[...d.prices.slice(0,-1),0]},
+  ]) expect(() => fundDrawdown({...d,...invalid},d.code,today)).toThrow();
 });

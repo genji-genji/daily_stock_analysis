@@ -40,6 +40,8 @@ test('local baseline populates both pages and deep links without account writes'
   const funds=page.locator('#funds');
   await expect(funds.getByText('示例基金乙')).toBeInViewport();
   await expect(funds).toContainText('-7.28%');
+  await expect(funds).toContainText('回到原值需涨约 7.85%');
+  await expect(funds).toContainText('静态损失约 ¥2.56');
   await expect(funds.getByRole('button',{name:'核对两只基金'})).toBeEnabled();
   await page.reload();
   await expect(funds.getByText('示例基金甲')).toBeInViewport();
@@ -175,6 +177,51 @@ test('local risk review excludes external flows and keeps simulations separate',
   await expect(panel.getByLabel('基金一代码')).toHaveValue('');
   await expect(risk).toHaveCount(0);
   expect(queries).toEqual([]);
+});
+
+test('NAV review distinguishes cost from peaks, handles partial data and resets on edits', async ({page}) => {
+  const url = new URL('/investment#funds',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  const requested:string[] = [];
+  let missing = false;
+  await page.route('**/scenario-prices?*', async route => {
+    const request = route.request();
+    const address = new URL(request.url());
+    const code = address.pathname.split('/').at(-2);
+    expect(request.method()).toBe('GET');
+    expect(request.postData()).toBeNull();
+    expect(address.search).toBe('?kind=fund');
+    requested.push(address.pathname);
+    if (missing && code === '222222') return route.fulfill({status:503});
+    const dates = Array.from({length:600},(_,i) => new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10));
+    const prices = dates.map((_,i) => i < 567 ? 100 : i < 599 ? 60 : 80);
+    await route.fulfill({json:{kind:'fund',name:'虚构基金'+code,code,dates,prices,source:'fixture'}});
+  });
+  await page.setViewportSize({width:320,height:844});
+  await page.goto(url.href);
+  const box = page.getByRole('region',{name:'基金披露对照'});
+  const button = box.getByRole('button',{name:'查看净值回撤'});
+  await box.getByLabel('第一只公开基金').fill('111111');
+  await box.getByLabel('第二只公开基金').fill('222222');
+  expect(requested).toHaveLength(0);
+  await button.click();
+  await expect(box.getByText(/区间最大回撤.*40.00%/)).toHaveCount(2);
+  await expect(box.getByText(/重返区间高点需涨.*25.00%/)).toHaveCount(2);
+  await expect(box.getByText(/尚未回到该次前高/)).toHaveCount(2);
+  expect(requested.sort()).toEqual(['111111','222222'].map(code => '/api/v1/stocks/'+code+'/scenario-prices'));
+  await page.getByText('盘前简报',{exact:true}).click();
+  await expect(box.getByText(/近期反弹仍未收复前高/)).toHaveCount(2);
+  await expect(box.getByText(/旧高点移出窗口/)).toBeVisible();
+  await page.getByText('盘后简报',{exact:true}).click();
+  await expect(box.getByText(/盘后等正式净值/)).toBeVisible();
+  missing = true;
+  await button.click();
+  await expect(box.getByRole('alert')).toContainText('222222');
+  await expect(box.getByText(/区间最大回撤/)).toHaveCount(1);
+  await expect(box.getByText(/同日数据不全/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await box.getByLabel('第二只公开基金').fill('333333');
+  await expect(box.getByText(/区间最大回撤|同日数据不全|盘后等正式净值/)).toHaveCount(0);
 });
 
 test('fund disclosures compare only matching quarters and keep asset values local', async ({page}) => {

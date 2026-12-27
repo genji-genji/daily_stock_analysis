@@ -1,4 +1,4 @@
-import type { Portfolio } from './portfolioScenarios';
+import type { Portfolio, Series } from './portfolioScenarios';
 
 export interface FundItem {
   code: string;
@@ -56,5 +56,46 @@ export function compareFunds(a: FundDisclosure, b: FundDisclosure, origin?: Port
   return {
     stocks, overlap: stocks.reduce((s,x) => s+x.smaller, 0), sectors, viaFunds,
     direct: matched ? [a,b].filter(d => d.stocks.some(s => s.code === matched.codes[2])).map(d => d.name) : null,
+  };
+}
+
+
+// Percentage points, not a forecast or a reconstruction of purchase prices.
+export function returnToBase(holdingPct: number | null) {
+  if (holdingPct === null || !(holdingPct < 0 && holdingPct > -100)) return null;
+  return -100 * holdingPct / (100 + holdingPct);
+}
+
+export function fundDrawdown(data: Series, code: string, today: string) {
+  const {prices, dates, source, name} = data;
+  if (data.kind !== 'fund' || data.code !== code || !name || !source ||
+      !Array.isArray(prices) || !Array.isArray(dates) || prices.length !== 600 || dates.length !== prices.length ||
+      prices.some(x => !Number.isFinite(x) || x <= 0) ||
+      dates.some((day,i) => typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) ||
+        !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0,10) !== day ||
+        day >= today || (i > 0 && day <= dates[i-1]))) {
+    throw new Error('Unverified NAV series');
+  }
+  // 60 one-session returns need 61 observations. The high must precede the low.
+  const nav = prices.slice(-61);
+  const days = dates.slice(-61);
+  let high = 0;
+  let worst: {peak:number; trough:number; drop:number} | null = null;
+  for (let i = 1; i < nav.length; i++) {
+    if (nav[i] >= nav[high]) high = i;
+    const drop = 1 - nav[i] / nav[high];
+    if (drop > (worst?.drop ?? 0)) worst = {peak:high, trough:i, drop};
+  }
+  const episode = worst;
+  const back = episode ? nav.findIndex((v,i) => i > episode.trough && v >= nav[episode.peak]) : -1;
+  const last = nav.length - 1;
+  return {
+    code, name, source, first:days[0], last:days[last], value:nav[last],
+    peakDate:days[high], peak:nav[high], below:100 * (1 - nav[last] / nav[high]),
+    needed:100 * (nav[high] / nav[last] - 1), move20:100 * (nav[last] / nav[last-20] - 1),
+    worst:episode && {
+      peak:days[episode.peak], trough:days[episode.trough], drop:100 * episode.drop,
+      recovered:back >= 0 ? days[back] : null,
+    },
   };
 }

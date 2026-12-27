@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { compareFunds, verifyDisclosure, type FundDisclosure } from '../utils/fundComparison';
-import type { Snapshot } from '../utils/portfolioScenarios';
+import { compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure } from '../utils/fundComparison';
+import type { Series, Snapshot } from '../utils/portfolioScenarios';
 import { SnapshotPositions } from './LocalHoldings';
 import type { ScenarioStudy } from './PortfolioScenarios';
 
@@ -47,6 +47,26 @@ function FundCard({fund:d,t}:{fund:FundDisclosure; t:Translate}) {
   </div>;
 }
 
+type NavReview = ReturnType<typeof fundDrawdown>;
+
+function NavCard({item:d,t}:{item:NavReview; t:Translate}) {
+  const w = d.worst;
+  return <article className="min-w-0 space-y-1 rounded-xl border border-border p-3 tabular-nums">
+    <h4 className="font-semibold">{d.name} · {d.code}</h4>
+    <p className="text-xs text-muted-foreground">{d.source} · {d.first} — {d.last}</p>
+    <p>{t('期末单位净值','End NAV')} {d.value.toFixed(4)} · {t('近 20 日','20 sessions')} {percent(d.move20)}</p>
+    <p>{t('区间最高净值','Highest NAV')} {d.peak.toFixed(4)} · {d.peakDate}</p>
+    {d.below > 0 ? <p>{t('期末距高点下跌','Below high')} {percent(d.below)}
+      {' · '}{t('重返区间高点需涨','Gain needed to regain high')} {percent(d.needed)}</p> :
+      <p>{t('期末位于区间高点','At window high')}</p>}
+    {w ? <>
+      <p>{t('区间最大回撤','Maximum drawdown')} <strong>{percent(w.drop)}</strong> · {w.peak} → {w.trough}</p>
+      <p>{w.recovered ? t('谷底后首次回到该次前高','First recovery after trough') + ' ' + w.recovered :
+        t('截至期末尚未回到该次前高','That peak was not regained by window end')}</p>
+    </> : <p>{t('区间内没有回撤','No drawdown in this window')}</p>}
+  </article>;
+}
+
 interface Props {
   today:string;
   origin?:Snapshot;
@@ -60,8 +80,25 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
   const [manual,setManual] = useState(['','']);
   const codes = origin ? origin.codes.slice(0,2) : manual;
   const [busy,setBusy] = useState(false);
+  const [checkingNav,setCheckingNav] = useState(false);
+  const [nav,setNav] = useState<(NavReview|null)[]>();
+  const available = nav?.filter((v): v is NavReview => v !== null);
+  const sameEnd = available?.length === 2 && available[0].last === available[1].last;
   const [data,setData] = useState<(FundDisclosure|null)[]>();
   const valid = codes.every(c => /^\d{6}$/.test(c)) && codes[0] !== codes[1];
+  async function loadNav() {
+    if (!valid || checkingNav) return;
+    setNav(undefined);
+    setCheckingNav(true);
+    try {
+      setNav(await Promise.all(codes.map(async code => {
+        try {
+          const r = await apiClient.get<Series>('/api/v1/stocks/' + code + '/scenario-prices', {params:{kind:'fund'}});
+          return fundDrawdown(r.data, code, today);
+        } catch { return null; }
+      })));
+    } finally { setCheckingNav(false); }
+  }
   async function load() {
     if (!valid || busy) return;
     setData(undefined);
@@ -87,17 +124,35 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
       {origin ? <>
         <p>{t('我的基金 · 填报快照','My funds · Reported snapshot')} · {origin.date || t('估值日期待核实','Valuation date unverified')}</p>
         <SnapshotPositions snapshot={origin} fundsOnly/>
+        {origin.labels.slice(0,2).some(row => returnToBase(row.returnPct) !== null) &&
+          <p className="text-xs text-muted-foreground">{t(
+            '静态示例假设收益率按固定成本计算，无申赎、分红或费用。回到原值所需涨幅等于亏损幅度除以剩余比例。旧亏损已计入快照，不再扣减新增亏损预算。',
+            'With fixed cost, no trades, dividends or fees, divide the loss rate by the remaining fraction. Prior losses are already in the snapshot and do not consume the new loss budget.')}</p>}
       </> :
         <div className="grid grid-cols-2 gap-2">
           {manual.map((code,i) => <label key={i} className="min-w-0">
             {i ? t('第二只公开基金','Second fund') : t('第一只公开基金','First fund')}
             <input className="mt-1 w-full min-w-0 rounded-lg border border-border bg-background p-2"
-              inputMode="numeric" autoComplete="off" maxLength={6} value={code} disabled={busy} placeholder={t('六位代码','Six digits')}
-              onChange={e => {setData(undefined); setManual(manual.map((s,k) => i===k ? e.target.value : s));}}/>
+              inputMode="numeric" autoComplete="off" maxLength={6} value={code} disabled={busy || checkingNav} placeholder={t('六位代码','Six digits')}
+              onChange={e => {setData(undefined); setNav(undefined); setManual(manual.map((s,k) => i===k ? e.target.value : s));}}/>
           </label>)}
         </div>}
       <button className={button} disabled={!valid || busy} onClick={load}>
         {busy ? t('核对披露中…','Checking…') : t('核对两只基金','Compare funds')}</button>
+      {' '}<button className={button} disabled={!valid || checkingNav} onClick={loadNav}>
+        {checkingNav ? t('核对净值中…','Checking NAV…') : t('查看净值回撤','Check NAV drawdowns')}</button>
+      {nav && <div className="space-y-2" aria-live="polite">
+        <h3 className="font-semibold">{t('近 60 个交易日 · 净值回撤与修复','NAV drawdowns and recovery over 60 sessions')}</h3>
+        <div className="grid gap-2 md:grid-cols-2">
+          {nav.map((d,i) => d ? <NavCard item={d} key={d.code} t={t}/> : <p role="alert" key={codes[i]}>
+            {codes[i]} · {t('净值未核实，请检查代码、缺失交易日或分红记录。',
+              'Unverified NAV. Check code, missing sessions or distributions.')}</p>)}
+        </div>
+        {available?.length === 2 && !sameEnd && <p>{t('净值截止日不同，分开查看。','Different end dates. Read separately.')}</p>}
+        {!!available?.length && <p className="text-xs text-muted-foreground">{t(
+          '用 61 个单位净值观察 60 个交易日的变化。逐日用此前最高净值减当日净值，再除以前高，取最大跌幅。重返高点所需涨幅以期末净值为分母。基金净值回到前高，个人持仓仍可能亏损。',
+          'Use 61 NAVs for 60 changes. The largest drop from a preceding peak is divided by that peak. The gain back to the high uses ending NAV as its base. Regaining a peak does not guarantee a personal gain.')}</p>}
+      </div>}
       {data && <>
         <div className="grid gap-2 md:grid-cols-2">
           {data.map((d,i) => d ? <FundCard key={d.code} fund={d} t={t}/> : <p key={codes[i]} role="alert">
@@ -115,6 +170,17 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
           'CSI 300 is a market reference. Current benchmarks and management can differ from those applicable in past periods.')}</p>
       </>}
     </details>
+    {brief && !!available?.length && <div className="space-y-1 rounded-xl bg-teal-500/10 p-3">
+      <h4 className="font-semibold">{t('净值复核 · 各自近 60 个交易日','NAV review · Last 60 sessions per fund')}</h4>
+      {available.map(d => <p key={d.code}>{d.name} · {d.last} · {t('近 20 日','20 sessions')} {percent(d.move20)}
+        {' · '}{t('距区间高点下跌','Below window high')} {percent(d.below)}
+        {d.move20 > 0 && d.below > 0 && t('。近期反弹仍未收复前高。',' Recent gains have not erased the drawdown.')}</p>)}
+      {!sameEnd && <p>{t('同日数据不全，不作横向比较。','Missing aligned results. Read separately.')}</p>}
+      <p>{brief === 'pre' ? t('盘前核对净值日期与分红。旧高点移出窗口也会缩小差距，不能单凭差距缩小判断反转。',
+        'Check dates and distributions. The gap can narrow when a high rolls out, even without a reversal.') :
+        t('盘后等正式净值发布后再核对。若又跌破本次谷底，需重新计算回撤并复核持有理由。',
+          'Recheck after NAV publication. A new low calls for a fresh drawdown calculation and thesis review.')}</p>
+    </div>}
     {match && data?.[0] && <div className="space-y-1 rounded-xl bg-teal-500/10 p-3 tabular-nums">
       <h4 className="font-semibold">{t('同季披露','Same-period disclosures')} · {data[0].period} · {t('前十共同股票','Shared top-ten stocks')} {match.stocks.length}</h4>
       {sector ? <p>{t('共同权重最突出的行业大类','Largest shared sector')} · {sector.name}
