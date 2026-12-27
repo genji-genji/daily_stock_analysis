@@ -4,13 +4,18 @@ import pandas as pd
 from src.strategies.local_daily import attach_annual
 
 
+def positive_multiple_rank(values, window=252, minimum=200):
+    """Compare positive multiples against prior bars, counting ties at half weight."""
+    multiple = pd.to_numeric(values, errors="coerce")
+    multiple = multiple.where((multiple > 0) & (multiple < float("inf")))
+    rolling = multiple.rolling(window + 1, min_periods=minimum + 1)
+    rank = (rolling.rank(method="average") - 1) / (rolling.count() - 1)
+    return multiple, rank
+
+
 def factors(frame, window=252, minimum=200):
     data = frame.set_index("date").sort_index()
-    pe = pd.to_numeric(data.peTTM, errors="coerce")
-    pe = pe.where((pe > 0) & (pe < float("inf")))
-    # Average rank minus the observation itself gives half weight to past ties.
-    rolling = pe.rolling(window + 1, min_periods=minimum + 1)
-    rank = (rolling.rank(method="average") - 1) / (rolling.count() - 1)
+    pe, rank = positive_multiple_rank(data.peTTM, window, minimum)
     result = data[["report_date", "announce_date", "netProfit", "CFOToNP"]].copy()
     result["pe"] = pe
     result["pe_percentile"] = rank

@@ -1,5 +1,6 @@
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import { useLocalHoldings, type LocalSource } from '../hooks/useLocalHoldings';
+import { SnapshotValuation } from './StockValuation';
 import { returnToBase } from '../utils/fundComparison';
 import type { Snapshot } from '../utils/portfolioScenarios';
 
@@ -49,6 +50,7 @@ export function LocalHoldings({source}:{source:LocalSource}) {
       <p>{t('总资产','Total assets')} <strong>{money(total)}</strong></p>
     </div>
     <SnapshotPositions snapshot={p}/>
+    <SnapshotValuation key={p.codes[2]} code={p.codes[2]} weight={p.values[2]/total}/>
     <p className="text-xs text-muted-foreground">{p.date || t('估值日期待核实','Valuation date unverified')}
       {' · '}{t('按填报市值和收益展示，不随行情更新。与账户交易账本分开统计。',
         'Reported values and returns. Static and separate from the account ledger.')}</p>

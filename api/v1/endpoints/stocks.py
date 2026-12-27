@@ -597,7 +597,7 @@ def get_stock_history(
 
 @router.get("/{stock_code}/investment-evidence")
 def investment_evidence(stock_code: str):
-    """Return announced annual metrics and a trailing PE percentile on demand."""
+    """Return announced annual metrics and historical PE and PB percentiles on demand."""
     if not re.fullmatch(r"(?:60[0135]|688|00[0123]|30[01])[0-9]{3}", stock_code):
         raise HTTPException(status_code=422, detail="Expected a Shanghai or Shenzhen A-share code")
     from src.services.investment_evidence import get_evidence

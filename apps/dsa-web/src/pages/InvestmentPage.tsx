@@ -15,6 +15,7 @@ import { useLocalHoldings } from '../hooks/useLocalHoldings';
 import HistoryPractice from '../components/HistoryPractice';
 import CandleLesson from '../components/CandleLesson';
 import NoticeReview from '../components/NoticeReview';
+import { FinancialReadout } from '../components/StockValuation';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
 import { trendOf } from '../utils/investment';
@@ -121,7 +122,6 @@ export default function InvestmentPage() {
   const [request, setRequest] = useState('');
   const facts = useRead(evidence, request);
   const data = facts?.value;
-  const val = data?.valuation;
   const signals = chart?.value && trendOf(chart.value.data);
   const strategy = query.split(':')[0];
   const portfolio = account?.value;
@@ -358,25 +358,7 @@ export default function InvestmentPage() {
               onClick={() => setRequest(symbol + ':' + Date.now())}>
               {request && !facts ? loading : t('查询财报与估值','Load annual data and valuation')}</button>
             {facts?.failed && <p role="alert">{t('财务数据暂不可用，点击上方按钮重试。','Financial data unavailable. Retry above.')}</p>}
-            {data && data.code === symbol && <>
-              <p className={muted}>{data.source} · {t('查询日','Retrieved')} {data.asOf}</p>
-              {val ? <>
-                {signals && signals.date !== val.date && <p role="alert" className="rounded-lg bg-amber-500/10 p-2">
-                  {t('估值与日线日期不同，请分别核对。','Valuation and price dates differ. Check both dates.')}</p>}
-                <p>PE TTM · {val.date} · {val.pe?.toFixed(2) ?? '—'}</p>
-                <p>{t('历史分位','Trailing percentile')} <strong>{val.percentile == null ? '—' : (val.percentile * 100).toFixed(1) + '%'}</strong>
-                  {' · '}{t('有效样本','Valid observations')} {val.observations}/252</p>
-                <p className={muted}>{t('仅比较本股此前252根日线中的正市盈率，少于200个或当日市盈率非正时不计算。','Uses positive PE from up to 252 prior bars. Needs 200 valid values and positive current PE.')}</p>
-              </> : <p>{t('缺少估值数据','Valuation unavailable')}</p>}
-              {data.reports.map(a => <div key={a.reportDate} className="rounded-xl border border-border p-3">
-                <p>{a.reportDate.slice(0,4)} · {t('年报公告','Annual disclosure')} {a.announceDate}</p>
-                <p>ROE {a.roe == null ? '—' : (a.roe * 100).toFixed(2) + '%'} · {t('净利润（亿元）','Profit (CNY 100m)')} {a.netProfit == null ? '—' : (a.netProfit/1e8).toFixed(2)}</p>
-                <p>{t('经营现金流 / 净利润','Operating cash flow / net profit')} {a.cashRatio?.toFixed(2) ?? '—'}</p>
-              </div>)}
-              {!data.reports.length && <p>{t('未找到此前三个年度的已公告年报','No prior annual reports available')}</p>}
-              {!!data.missing.length && <p>{t('部分查询失败','Partial response')} · {data.missing.join(', ')}</p>}
-              <p className={muted}>{t('仅展示查询日前公告的数据。缺失项显示为 —。金融企业与实业的现金流口径不同。','Reports announced before the query date only. Dashes mean unavailable. Cash ratios differ across sectors.')}</p>
-            </>}
+            {data && <FinancialReadout data={data} code={symbol} chartDate={signals?.date}/>}
           </div>}
         {notes && /^[0-9]{6}$/.test(symbol) && <form id="thesis-editor" key={symbol + (current ? '-edit' : '-new')}
           className="mt-5 grid scroll-mt-20 grid-cols-1 gap-3 border-t border-border pt-4" onChange={() => setNotice(null)}

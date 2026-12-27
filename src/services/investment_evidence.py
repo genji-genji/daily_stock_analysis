@@ -6,7 +6,8 @@ from datetime import datetime, timedelta, timezone
 import pandas as pd
 
 from data_provider.baostock_fetcher import BaostockFetcher
-from src.strategies.quality import factors
+from src.core.trading_calendar import get_trading_dates
+from src.strategies.quality import positive_multiple_rank
 
 logger = logging.getLogger(__name__)
 
@@ -50,29 +51,47 @@ def annual_row(profit, cash, symbol, year, cutoff):
                 net_profit=_number(latest.netProfit), cash_ratio=ratio)
 
 
-def valuation(bars, cutoff):
+def valuation(bars, cutoff, symbol=None):
+    if symbol and ("code" not in bars or not bars.code.eq(symbol).fillna(False).all()):
+        raise ValueError("Unexpected security")
     data = bars.loc[(bars.tradestatus == "1") & (bars.date <= cutoff)].copy()
     if data.empty or data.date.duplicated().any():
         raise ValueError("No unique daily data")
     data = data.sort_values("date").tail(253)
-    data = data.assign(report_date=None, announce_date=None, netProfit=0, CFOToNP=0)
-    panel = factors(data)
-    return dict(date=panel.index[-1], pe=_number(panel.pe.iloc[-1]),
-                percentile=_number(panel.pe_percentile.iloc[-1]),
-                observations=int(panel.pe.iloc[:-1].count()))
+    if any(datetime.strptime(d, "%Y-%m-%d").date().isoformat() != d for d in data.date):
+        raise ValueError("Unexpected valuation date")
+    pe, pe_rank = positive_multiple_rank(data.peTTM)
+    pb, pb_rank = positive_multiple_rank(data.get("pbMRQ", pd.Series(index=data.index, dtype=float)))
+    return dict(date=data.date.iloc[-1], pe=_number(pe.iloc[-1]),
+                percentile=_number(pe_rank.iloc[-1]), observations=int(pe.iloc[:-1].count()),
+                pb=_number(pb.iloc[-1]), pb_percentile=_number(pb_rank.iloc[-1]),
+                pb_observations=int(pb.iloc[:-1].count()))
+
+
+def valuation_cutoff(now):
+    """Avoid treating a partial session as the latest daily close."""
+    last = now.date() - timedelta(days=int(now.hour < 15))
+    calendar = get_trading_dates("cn", last - timedelta(days=45), last)
+    if calendar is None or calendar.empty:
+        return last.isoformat(), None
+    day = calendar[-1].date().isoformat()
+    return day, day
 
 
 def get_evidence(code):
-    today = datetime.now(timezone(timedelta(hours=8))).date()
+    now = datetime.now(timezone(timedelta(hours=8)))
+    today = now.date()
     cutoff = today.isoformat()
     symbol = ("sh." if code.startswith("6") else "sz.") + code
     reports, prices, missing = [], None, []
     with BaostockFetcher()._baostock_session() as bs:
         try:
+            end, expected = valuation_cutoff(now)
             bars = _read(bs.query_history_k_data_plus(
-                symbol, "date,tradestatus,peTTM", start_date=(today - timedelta(days=540)).isoformat(),
-                end_date=cutoff, frequency="d", adjustflag="3"))
-            prices = valuation(bars, cutoff)
+                symbol, "date,code,tradestatus,peTTM,pbMRQ", start_date=(today - timedelta(days=540)).isoformat(),
+                end_date=end, frequency="d", adjustflag="3"))
+            prices = valuation(bars, end, symbol)
+            prices["expected_date"] = expected
         except Exception:
             logger.warning("Investment valuation unavailable for %s", code)
             missing.append("valuation")

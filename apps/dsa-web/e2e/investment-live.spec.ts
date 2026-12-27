@@ -58,6 +58,55 @@ test('local baseline populates both pages and deep links without account writes'
   expect(writes).toEqual([]);
 });
 
+test('snapshot valuation requests one public code and distinguishes stale and missing PB', async ({page}) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  await page.route('**/portfolio/local-baseline', route => route.fulfill({json:{
+    positions:[{type:'fund',code:'111111',value:40},{type:'fund',code:'222222',value:50},
+      {type:'stock',code:'600010',value:10}], cash:25, additional_investment_loss_tolerance:12,
+  }}));
+  let calls = 0;
+  await page.route('**/investment-evidence*', async route => {
+    const req = route.request();
+    expect(req.url()).toEqual(url.origin + '/api/v1/stocks/600010/investment-evidence');
+    expect(req.method()).toBe('GET');
+    expect(req.postData()).toBeNull();
+    calls++;
+    if (calls === 4) return route.fulfill({status:503});
+    await route.fulfill({json:{
+      code:calls === 3 ? '600011' : '600010', source:'fixture', as_of:'2025-01-10',
+      reports:[], missing:[], valuation:{date:'2025-01-08', expected_date:'2025-01-09',
+        pe:8, observations:245, percentile:0.5, pb:calls === 1 ? 1.38 : null,
+        pb_percentile:calls === 1 ? 0 : null, pb_observations:206},
+    }});
+  });
+  await page.goto(url.href);
+  const box=page.getByRole('region',{name:'快照个股估值'});
+  const button=box.getByRole('button',{name:'查看快照个股财报与估值'});
+  await expect(box).toContainText('占快照总资产 8.0%');
+  expect(calls).toBe(0);
+  await button.click();
+  await expect(box).toContainText('PB MRQ · 1.38');
+  await expect(box).toContainText('市净率分位 0.0% · 有效样本 206/252');
+  await expect(box).toContainText('历史分位 50.0% · 有效样本 245/252');
+  await expect(box.getByRole('alert')).toContainText('2025-01-09');
+  await box.locator('summary').click();
+  await expect(box.getByText(/每股净资产从 10 元/)).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await button.click();
+  await expect(box).toContainText('PB MRQ · —');
+  await expect(box).not.toContainText('1.38');
+  await button.click();
+  await expect(box).toContainText('代码或估值日期不符');
+  await expect(box).not.toContainText('PE TTM');
+  await button.click();
+  await expect(box).toContainText('财务数据暂不可用');
+  await box.getByRole('button',{name:'收起个股估值'}).click();
+  await expect(box.getByRole('alert')).toHaveCount(0);
+  expect(calls).toBe(4);
+});
+
 test('portfolio shortcuts open the requested research panel without querying a fund', async ({page}) => {
   const url = new URL('/portfolio', origin);
   expect(url.hostname).toBe('127.0.0.1');

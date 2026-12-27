@@ -40,7 +40,11 @@ export type InvestmentEvidence = {
   asOf: string;
   source: string;
   missing: string[];
-  valuation: { date: string; pe: number | null; percentile: number | null; observations: number } | null;
+  valuation: {
+    date: string; expectedDate?: string | null;
+    pe: number | null; percentile: number | null; observations: number;
+    pb?: number | null; pbPercentile?: number | null; pbObservations?: number;
+  } | null;
   reports: Array<{ reportDate: string; announceDate: string; roe: number | null;
     netProfit: number | null; cashRatio: number | null }>;
 };
