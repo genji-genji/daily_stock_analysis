@@ -161,3 +161,48 @@ it('reports losses touching the latest reference block separately from earlier m
   expect(r.comparison.matches[0].outcomes[0].breached).toBe(false);
   expect(r.rows[0].breaches).toBe(60);
 });
+
+it('counts both NAVs strictly down by index direction over the last 60 aligned changes', () => {
+  const data = series(62);
+  data.forEach(s => { s.prices[0] = 200; }); // Drop into the base date is outside the sample.
+  data[0].prices.splice(57,5, 90,90,81,72.9,80);
+  data[1].prices.splice(57,5, 95,90,81,72.9,40);
+  data[2].prices[57] = 1;
+  data[3].prices.splice(57,5, 90,89,90,90,91);
+  const d = comparePortfolio(portfolio,data,[0,100],0.05,0.1).declines;
+  expect(d.rows).toHaveLength(60);
+  expect(d.rows[0]).toMatchObject({prior:data[0].dates[1],date:data[0].dates[2],pnl:0});
+  expect(d.groups).toEqual([
+    {sign:-1,count:2,both:1},{sign:1,count:2,both:1},{sign:0,count:56,both:1},
+  ]);
+  expect(d.both).toBe(3);
+  expect(d.worst?.date).toBe(data[0].dates[59]);
+  expect(d.worst?.pnl).toBeCloseTo(-30);
+  expect(d.rows.at(-1)?.pnl).toBeLessThan(-30); // Just one fund fell.
+  expect(d.rows.at(-1)?.both).toBe(false);
+});
+
+it('isolates the simulated starting values from the daily observations and the trading paths', () => {
+  const data = series();
+  data[0].prices.splice(59,2, 95,76);
+  data[1].prices.splice(59,2, 80,76);
+  const first = comparePortfolio(portfolio,data,[50,100],0.05,0).declines;
+  const second = comparePortfolio({...portfolio,values:[300,100,600]},data,[0,50],0.2,0.1).declines;
+  expect(first.worst?.date).toBe(data[0].dates[59]);
+  expect(first.worst?.pnl).toBeCloseTo(-45);
+  expect(second.worst?.date).toBe(data[0].dates[60]);
+  expect(second.worst?.pnl).toBeCloseTo(-65);
+  expect(first.groups).toEqual(second.groups);
+  expect(first.groups.map(g=>g.count)).toEqual([0,0,60]);
+});
+
+it('preserves an empty co-decline sample without treating flat NAV days as negative', () => {
+  const data = series();
+  data[0].prices[60] = 90;
+  data[3].prices[60] = 99;
+  const study = comparePortfolio(portfolio,data,[50,0],0.1,0);
+  expect(study.correlation).toBeNull();
+  expect(study.declines).toMatchObject({worst:null,both:0});
+  expect(study.declines.groups[0]).toEqual({sign:-1,count:1,both:0});
+  expect(study.declines.groups[1]).toEqual({sign:1,count:0,both:0});
+});

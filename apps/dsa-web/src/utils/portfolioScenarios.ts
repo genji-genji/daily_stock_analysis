@@ -74,13 +74,37 @@ const horizon = 60;
 const mean = (a: number[]) => a.reduce((v, x) => v + x, 0) / a.length;
 const change = (p: number[], i: number, n: number) => p[i] / p[i - n] - 1;
 
-function centeredReturns(p: number[]) {
-  const moves = p.slice(-60).map((v, j) => v / p[p.length - 61 + j] - 1);
+function centered(moves: number[]) {
   const avg = mean(moves);
   return moves.map(v => v - avg);
 }
 
 const dot = (a: number[], b: number[]) => a.reduce((sum, x, i) => sum + x * b[i], 0);
+
+// Use the same 61 aligned observations for correlation and all 60 day pairs.
+// Each hypothetical day starts from the input values, independent of prior days.
+function fundDays(dates: string[], prices: number[][], values: number[]) {
+  const rows = dates.slice(-horizon).map((date, j) => {
+    const i = dates.length - horizon + j;
+    const left = change(prices[0], i, 1), right = change(prices[1], i, 1);
+    const market = change(prices[3], i, 1);
+    return {date, prior: dates[i-1], left, right, market, both: left < 0 && right < 0,
+      pnl: left * values[0] + right * values[1]};
+  });
+  const a = centered(rows.map(x => x.left)), b = centered(rows.map(x => x.right));
+  const denom = Math.sqrt(dot(a, a) * dot(b, b));
+  const worst = rows.reduce<typeof rows[number] | null>((low, row) =>
+    row.both && (!low || row.pnl < low.pnl) ? row : low, null);
+  const groups = ([-1,1,0] as const).map(sign => {
+    const days = rows.filter(row => Math.sign(row.market) === sign);
+    return {sign, count:days.length, both:days.filter(row => row.both).length};
+  });
+  return {
+    correlation: denom ? dot(a, b) / denom : null,
+    declines: {rows, groups, worst, both:rows.filter(row => row.both).length},
+  };
+}
+
 const modes = ['hold', 'next', 'staged', 'rebound'] as const;
 type Mode = typeof modes[number];
 
@@ -145,8 +169,6 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     move20: change(a, last, 20), move60: change(a, last, 60), weak: states[k] === 'falling',
     impact: k < 3 ? change(a, last, 60) * p.values[k] : null,
   }));
-  const [a, b] = prices.map(centeredReturns);
-  const denom = Math.sqrt(dot(a, a) * dot(b, b));
   const summaries = modes.map(mode => ({
     mode, worst: 0, worstStart: '', breaches: 0, recentLoss: 0, recentEnd: 0,
     missedUpside: 0, savedDownside: 0, neverTriggered: 0,
@@ -252,7 +274,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     first: dates[0], last: dates[last], windows, metrics, weakWindows, weakWins, asSevere, up, down,
     comparison: {eligible, matches, reference: dates[referenceStart], cuts: [...amounts], trigger, fee,
       overlapping, overlappingBreaches},
-    correlation: denom ? dot(a, b) / denom : null,
+    ...fundDays(dates, prices, p.values),
     minFraction: lower <= upper ? lower : null, validation,
     years: Array.from(years, ([year, values]) => ({year, ...values})),
     rows: summaries.map(row => ({ ...row, missedUpside: up ? row.missedUpside / up : null,

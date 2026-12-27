@@ -214,6 +214,9 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await panel.getByRole('button', {name:'比较四种方案'}).click();
   await expect(panel.getByText(/最低比例约.*50.00%/)).toBeVisible();
   await expect(panel.getByText(/没有可比的早期窗口/)).toBeVisible();
+  await expect(panel.getByText(/区间内未见同跌/)).toBeVisible();
+  await expect(panel.getByText('指数下跌 · 无样本')).toBeVisible();
+  await expect(panel.getByText('指数持平 · 0/60')).toBeVisible();
   await expect(panel.getByText('逐段对比四种方案')).toHaveCount(0);
   expect(seen.sort()).toEqual(['000011?kind=fund','000012?kind=fund','000300?kind=index','600001?kind=stock']);
   await page.setViewportSize({width:320,height:844});
@@ -223,6 +226,75 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await expect(panel.getByText(/最低比例约/)).toHaveCount(0);
   await page.reload();
   await expect(panel.getByLabel('基金一代码')).toHaveValue('');
+});
+
+test('fund declines use aligned days, separate contrary examples and reset with the simulation',async ({page})=>{
+  const url=new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  const dates=Array.from({length:600},(_,i)=>new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10));
+  const tail:Record<string,number[]>={
+    '000011':[90,90,81,81], '000012':[80,84,79.8,79.8],
+    '000300':[90,81,82,82], '600001':[50,30,15,1],
+  };
+  const calls:string[]=[];
+  await page.route('**/scenario-prices?*',async route=>{
+    const req=route.request();
+    const path=new URL(req.url());
+    const code=path.pathname.split('/').at(-2)!;
+    const kind=path.searchParams.get('kind');
+    expect(req.method()).toBe('GET');
+    expect(req.postData()).toBeNull();
+    calls.push(code+path.search);
+    const prices=[...Array(596).fill(100),...tail[code]];
+    await route.fulfill({json:{code,kind,name:'样本'+code,source:'fixture',prices,dates}});
+  });
+  await page.goto(url.href);
+  const panel=page.locator('#scenarios');
+  await panel.locator('summary').first().click();
+  const snapshot={positions:[
+    {type:'fund',code:'000011',value:400},{type:'fund',code:'000012',value:300},
+    {type:'stock',code:'600001',value:500},
+  ], cash:120,additional_investment_loss_tolerance:100};
+  await panel.locator('input[type=file]').setInputFiles({
+    name:'sample.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(snapshot)),
+  });
+  const risk=page.locator('#risk-review');
+  const before=await risk.innerText();
+  await panel.getByRole('button',{name:'比较四种方案'}).click();
+  const box=panel.getByRole('region',{name:'两只基金同跌的日子'});
+  await expect(box.getByText('两只基金同跌的日子 · 2/60')).toBeVisible();
+  for(const text of ['指数下跌 · 1/2','指数上涨 · 1/1','指数持平 · 0/57'])
+    await expect(box.getByText(text)).toBeVisible();
+  await expect(box).toContainText('模拟合计亏损最大 ¥100.00 · '+dates[596]);
+  await box.getByText('逐日核对净值与模拟损益').click();
+  const day=box.getByLabel('选择交易日');
+  await expect(day.locator('option')).toHaveCount(60);
+  await expect(day).toHaveValue(dates[596]);
+  await expect(box).toContainText('两只基金单日模拟损益 ¥-100.00');
+  await box.getByRole('button',{name:/指数涨，两只同跌/}).click();
+  await expect(day).toHaveValue(dates[598]);
+  await expect(box).toContainText('两只基金单日模拟损益 ¥-55.00');
+  await box.getByRole('button',{name:/指数跌，至少一只未跌/}).click();
+  await expect(day).toHaveValue(dates[597]);
+  await expect(box).toContainText('两只基金单日模拟损益 ¥15.00');
+  await day.selectOption(dates[540]);
+  await expect(box).toContainText(dates[539]+' → '+dates[540]);
+  await expect(box).toContainText('两只基金单日模拟损益 ¥0.00');
+  const brief=page.getByRole('region',{name:'站内简报'});
+  for(const name of ['盘前简报','盘后简报']){
+    await brief.getByText(name,{exact:true}).click();
+    const summary=brief.getByRole('region',{name:'两只基金同跌的日子'});
+    await expect(summary).toContainText(dates[598]+' · 指数涨，两只同跌');
+    await expect(summary).toContainText(dates[597]+' · 指数跌，至少一只未跌');
+    await expect(summary).toContainText(name==='盘前简报'?'盘前对照最新披露':'盘后等两只正式净值');
+    await expect(summary.getByLabel('选择交易日')).toHaveCount(0);
+  }
+  expect(await risk.innerText()).toBe(before);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  expect(calls.sort()).toEqual(['000011?kind=fund','000012?kind=fund','000300?kind=index','600001?kind=stock']);
+  await panel.getByLabel('基金一代码').fill('000013');
+  await expect(page.getByRole('region',{name:'两只基金同跌的日子'})).toHaveCount(0);
 });
 
 test('matching market conditions separate the lookback and compare four paths on identical dates',async ({page})=>{

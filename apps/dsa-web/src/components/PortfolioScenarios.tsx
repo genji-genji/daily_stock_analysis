@@ -2,6 +2,7 @@ import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
 import RiskReviewPanel from './RiskReviewPanel';
+import FundDeclines from './FundDeclines';
 import { ScenarioComparison } from './ScenarioComparison';
 import { startReview, type RiskReview } from '../utils/riskReview';
 import {
@@ -46,6 +47,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
         {m.impact !== null && <p>{t('重演近 60 日损益', '60-session replay P/L')} ¥{money(m.impact)}</p>}
       </div>)}
     </div>
+    <FundDeclines study={{p,r}}/>
     <ScenarioComparison study={{p,r}}/>
     <div className="space-y-1 rounded-xl bg-teal-500/10 p-3">
       <h4 className="font-semibold">{t('哪些风险值得先看','What to check first')}</h4>

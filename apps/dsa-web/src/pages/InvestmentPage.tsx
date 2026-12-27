@@ -9,6 +9,7 @@ import ReviewQuality from '../components/ReviewQuality';
 import PortfolioScenarios, { type ScenarioStudy } from '../components/PortfolioScenarios';
 import { ScenarioComparison } from '../components/ScenarioComparison';
 import { RiskReadout, SnapshotAllocation, SnapshotStress } from '../components/RiskReviewPanel';
+import FundDeclines from '../components/FundDeclines';
 import FundDisclosureReview from '../components/FundDisclosureReview';
 import { isEmptyLedger, startReview, type RiskReview } from '../utils/riskReview';
 import { LocalHoldings } from '../components/LocalHoldings';
@@ -211,6 +212,7 @@ export default function InvestmentPage() {
       {!local.loading && <FundDisclosureReview key={review?.origin.codes.join('-') ?? 'manual'}
         origin={review?.origin} today={today} brief={brief} study={study}/>}
       {brief && <div className="mt-3 space-y-2 text-sm">
+        {study && <FundDeclines study={study} brief={brief}/>}
         {study && <ScenarioComparison study={study} brief={brief}/>}
         {review && <div className="rounded-xl border border-border p-3">
           <RiskReadout review={review} today={today}/>
