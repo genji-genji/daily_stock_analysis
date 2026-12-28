@@ -1,5 +1,17 @@
 import type { StockHistoryResponse, StockKLineItem } from '../api/stocks';
+import type { ReplayCounts } from '../api/history';
 import { movingAveragesAt } from './movingAverages.ts';
+
+// The always-up baseline counts actual up moves. Reconcile the two ways
+// to count them before computing recall for either realized direction.
+export function replayByOutcome(r: ReplayCounts) {
+  const {scored,hits,baseline,bullish,bearish,bullHits,bearHits} = r;
+  if (![scored,hits,baseline,bullish,bearish,bullHits,bearHits].every(n => Number.isSafeInteger(n) && n>=0)
+    || bullish+bearish!==scored || bullHits>bullish || bearHits>bearish
+    || hits!==bullHits+bearHits || baseline!==bullHits+(bearish-bearHits)) return null;
+  const up = baseline, down = scored-up;
+  return {up,down,balanced:up && down ? (bullHits/up+bearHits/down)/2 : null};
+}
 
 function validDate(date: string) {
   return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))

@@ -1416,6 +1416,9 @@ test('longer index replay separates years, missing history and inconsistent clos
   await section.locator('summary').click();
   await expect(section.getByText(/方向相符 4\/6.*始终看涨 5\/6.*始终看跌 1\/6/)).toHaveCount(3);
   await expect(section.getByText('看涨后上涨 3/3 · 看跌后下跌 1/3')).toBeVisible();
+  await expect(section.getByText('实际上涨中看涨 3/5 · 实际下跌中看跌 1/1')).toHaveCount(2);
+  await expect(section.getByText('平衡准确率 80.0%',{exact:true})).toHaveCount(3);
+  await expect(page.getByText(/五日方向相符 1\/2.*同样本始终看涨 1\/2.*同样本始终看跌 1\/2/)).toBeVisible();
   await expect(section.getByText(/每组内收益区间不重叠/)).toBeVisible();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   for (const next of ['unavailable','mismatch']) {

@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import { historyApi, type ReplayCounts, type ReviewAudit } from '../api/history';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { replayByOutcome } from '../utils/investment';
 import { ReportMarkdownBody } from './report/ReportMarkdownBody';
+
+const ratio = (hits:number,n:number) => n ? hits + '/' + n : '—';
 
 function IndexReplay({data}:{data:ReviewAudit['indexReplay']}) {
   const {language} = useUiLanguage();
@@ -12,11 +15,21 @@ function IndexReplay({data}:{data:ReviewAudit['indexReplay']}) {
     {' '}{data.dates.join(' / ')}</p>;
   if (data.status === 'unavailable') return <p>{t(
     '沪深300长区间行情未核实，暂不展示该项回放。','Longer CSI 300 history unverified. Replay unavailable.')}</p>;
-  const ratio = (hits:number,n:number) => n ? hits + '/' + n : '—';
-  const score = (r:ReplayCounts) => <p>
-    {t('方向相符','Matches')} {ratio(r.hits,r.scored)}
-    {' · '}{t('始终看涨','Always up')} {ratio(r.baseline,r.scored)}
-    {' · '}{t('始终看跌','Always down')} {ratio(r.scored-r.baseline,r.scored)}</p>;
+  const score = (r:ReplayCounts, group:'period'|'year'|'phase') => {
+    const result = replayByOutcome(r);
+    if (!result) return <p role="alert">{t('方向计数不一致，暂停展示该组得分。','Direction counts disagree. Scores withheld for this group.')}</p>;
+    const {up,down,balanced} = result;
+    return <>
+      <p>{t('方向相符','Matches')} {ratio(r.hits,r.scored)}
+        {' · '}{t('始终看涨','Always up')} {ratio(up,r.scored)}
+        {' · '}{t('始终看跌','Always down')} {ratio(down,r.scored)}</p>
+      {group==='year' && <p>{t('看涨后上涨','Up after bullish')} {ratio(r.bullHits,r.bullish)}
+        {' · '}{t('看跌后下跌','Down after bearish')} {ratio(r.bearHits,r.bearish)}</p>}
+      {group!=='phase' && <p>{t('实际上涨中看涨','Up moves identified')} {ratio(r.bullHits,up)}
+        {' · '}{t('实际下跌中看跌','Down moves identified')} {ratio(r.bearHits,down)}</p>}
+      <p>{t('平衡准确率','Balanced accuracy')} <strong>{balanced===null ? '—' : (100*balanced).toFixed(1)+'%'}</strong></p>
+    </>;
+  };
   return <details className="space-y-2 rounded-xl border border-border p-3 tabular-nums">
     <summary className="cursor-pointer font-medium">
       {t('沪深300 · 分年检验均线规则','CSI 300 · Yearly MA replay')}</summary>
@@ -28,23 +41,24 @@ function IndexReplay({data}:{data:ReviewAudit['indexReplay']}) {
       'After the close, assume up for close > MA20 > MA60 and down for the reverse. Compare with the fifth subsequent close. Mixed signals and flat outcomes are unscored.')}</p>
     <div className="rounded-lg bg-teal-500/10 p-2">
       <h4 className="font-semibold">{t('全段 · 相同样本','Full period · Same observations')}</h4>
-      {score(data.total)}
+      {score(data.total,'period')}
       <p>{t('均线分化','Mixed')} {data.total.mixed} · {t('持平','Flat')} {data.total.flat}</p>
+      <p className="text-xs">{t(
+        '平衡准确率把实际上涨和实际下跌各算一半，取两组识别率的平均值。两种结果都出现时，始终猜同一个方向得 50%。缺少任一方向时不计算。',
+        'Balanced accuracy averages the share of actual rises identified and the share of actual falls identified. A constant guess scores 50% when both occur. No score if either is absent.')}</p>
     </div>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
       {data.years.map(row => <div key={row.year} className="rounded-lg border border-border p-2">
         <h4 className="font-semibold">{row.year}</h4>
-        {score(row)}
-        <p>{t('看涨后上涨','Up after bullish')} {ratio(row.bullHits,row.bullish)}
-          {' · '}{t('看跌后下跌','Down after bearish')} {ratio(row.bearHits,row.bearish)}</p>
+        {score(row,'year')}
         <p>{t('均线分化','Mixed')} {row.mixed} · {t('持平','Flat')} {row.flat}</p>
       </div>)}
     </div>
-    <p>{t('按信号年份归组，跨年结果归入起点年，首尾年份可能不完整。同一批样本里，始终看涨和始终看跌的命中数相加等于有效样本数。若规则只超过其中一方，可能只是赶上单边行情。事后挑当年更准的一方无法代表事前判断。',
-      'Grouped by signal year, including cross-year outcomes. Boundary years may be partial. Always-up and always-down hits sum to the scored count. Beating only one may reflect the market direction. Choosing the better baseline after the fact uses hindsight.')}</p>
+    <p>{t('按信号年份归组，首尾年份可能不完整。「看涨后上涨」只看发出看涨信号的样本，「实际上涨中看涨」只看后来上涨的样本。各年涨跌分布不同，合并后的平衡准确率可能高于或低于每一年。事后挑选更准的方向无法代表事前判断。',
+      'Grouped by signal year. Boundary years may be partial. “Up after bullish” uses bullish calls, while “Up moves identified” uses actual rises. If outcome mixes differ, pooled balanced accuracy can fall outside the yearly range. Choosing a direction in hindsight is not a forecast.')}</p>
     <h4 className="font-medium">{t('换个起点，结果还一致吗？','Does the starting day matter?')}</h4>
     {data.phases.map(row => <div key={row.start} className="flex flex-wrap gap-x-3">
-      <span>{row.start}</span>{score(row)}</div>)}
+      <span>{row.start}</span>{score(row,'phase')}</div>)}
     <p className="text-xs text-muted-foreground">{t(
       '从前五个信号日分别起步，每隔五个交易日观察一次。每组内收益区间不重叠，各组之间仍有重叠。五组是上方样本的拆分。历史回放未计费用与成交限制，不能当作个人判断记录、交易收益或未来胜率。',
       'Start on each of the first five dates and advance five sessions at a time. Returns do not overlap within a group, but can overlap across groups. These split the same data. No costs or execution constraints. This measures historical directions, not personal decisions, profits or future odds.')}</p>
@@ -183,8 +197,9 @@ export default function ReviewQuality() {
           <div className="max-h-96 overflow-auto"><ReportMarkdownBody content={content}/></div>
         </div>}
         <h3>{t('均线规则回放 · 预测能力待验证','MA rule replay · Educational only')}</h3>
-        <p>{t('五日方向相符','Five-session matches')} {trend.hits}/{trend.scored} ·
-          {t('同样本始终看涨','Always-up baseline')} {trend.baseline}/{trend.scored} ·
+        <p>{t('五日方向相符','Five-session matches')} {ratio(trend.hits,trend.scored)} ·
+          {t('同样本始终看涨','Always-up baseline')} {ratio(trend.baseline,trend.scored)} ·
+          {t('同样本始终看跌','Always-down baseline')} {ratio(trend.scored-trend.baseline,trend.scored)} ·
           {t('均线分化','Mixed')} {trend.mixed} · {t('持平','Flat')} {trend.flat} · {t('缺失','Missing')} {trend.missing}</p>
         <p>{t('以这两周各交易日为终点，回看四个指数五个交易日前的收盘与 20、60 日均线排列。多头假设上涨，空头假设下跌。样本重叠且较少，不能据此认定有预测能力。补录不计入真实判断。',
           'Four indices, comparing MA ordering five sessions earlier with the eventual direction. Small overlapping samples cannot establish predictive skill. Backfills are excluded from live decisions.')}</p>

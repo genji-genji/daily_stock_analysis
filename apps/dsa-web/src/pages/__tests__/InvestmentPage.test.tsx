@@ -7,7 +7,25 @@ import PracticeBook from '../../components/PracticeBook';
 import PracticeTrend from '../../components/PracticeTrend';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
-import { dailyReview, trendOf } from '../../utils/investment';
+import { dailyReview, replayByOutcome, trendOf } from '../../utils/investment';
+
+it('balances actual rises and falls within each sample instead of averaging yearly scores', () => {
+  const upYear = {scored:10,hits:9,baseline:9,bullish:10,bullHits:9,bearish:0,bearHits:0,mixed:3,flat:2};
+  const downYear = {...upYear,baseline:1,bullish:0,bullHits:0,bearish:10,bearHits:9};
+  expect(replayByOutcome(upYear)).toEqual({up:9,down:1,balanced:0.5});
+  expect(replayByOutcome(downYear)).toEqual({up:1,down:9,balanced:0.5});
+  expect(replayByOutcome({...upYear,scored:20,baseline:10,hits:18,bearish:10,bearHits:9,mixed:6,flat:4}))
+    .toEqual({up:10,down:10,balanced:0.9});
+});
+
+it('withholds balanced accuracy for one-sided outcomes or inconsistent counts', () => {
+  const row = {scored:6,hits:4,baseline:5,bullish:3,bullHits:3,bearish:3,bearHits:1,mixed:1,flat:1};
+  expect(replayByOutcome(row)).toEqual({up:5,down:1,balanced:0.8});
+  expect(replayByOutcome({...row,hits:3,baseline:6,bearHits:0})?.balanced).toBeNull();
+  expect(replayByOutcome({...row,hits:3,baseline:0,bullHits:0,bearHits:3})?.balanced).toBeNull();
+  for (const bad of [{hits:3},{baseline:4},{bullish:2},{bullHits:4},{bearHits:-1},{scored:6.5}])
+    expect(replayByOutcome({...row,...bad})).toBeNull();
+});
 
 const bars = Array.from({length:60}, (_,i) => ({
   date: new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
