@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import unittest
-from datetime import datetime
+from datetime import date, datetime
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -44,7 +44,9 @@ class TestStockHistoryMetadata(unittest.TestCase):
     @patch.object(StockService, "get_history_data")
     @patch("src.services.market_sentiment.get_market_now")
     @patch("src.services.market_sentiment.get_trading_dates")
-    def test_expected_session_at_request_start_preserves_raw_bars(self, calendar, now, fetch):
+    @patch("api.v1.endpoints.stocks.get_next_trading_date")
+    def test_expected_session_at_request_start_preserves_raw_bars(self, upcoming, calendar, now, fetch):
+        upcoming.return_value = date(2025, 1, 6)
         client = _create_stocks_client()
         calendar.return_value = pd.DatetimeIndex(["2025-01-03"])
         now.return_value = datetime(2025, 1, 6, 14, 59)
@@ -57,11 +59,16 @@ class TestStockHistoryMetadata(unittest.TestCase):
         first = client.get("/api/v1/stocks/sh000300/history").json()
         self.assertEqual(calendar.call_args.args[-1].isoformat(), "2025-01-05")
         self.assertEqual(first["expected_close_date"], "2025-01-03")
+        upcoming.assert_called_once_with("cn", date(2025, 1, 3))
+        self.assertEqual(first["next_close_date"], "2025-01-06")
+        upcoming.return_value = None
         self.assertEqual(first["data"][0]["date"], "2025-01-06")
         calendar.return_value = pd.DatetimeIndex(["2025-01-03", "2025-01-06"])
         for code in ("000001", "sz399006"):
             result = client.get(f"/api/v1/stocks/{code}/history").json()
             self.assertEqual(result["expected_close_date"], "2025-01-06")
+            self.assertIsNone(result["next_close_date"])
+            upcoming.assert_called_with("cn", date(2025, 1, 6))
             self.assertEqual(calendar.call_args.args[-1].isoformat(), "2025-01-06")
 
     @patch.object(StockService, "get_history_data", return_value={"data": []})
@@ -72,6 +79,7 @@ class TestStockHistoryMetadata(unittest.TestCase):
             response = client.get(f"/api/v1/stocks/{code}/history")
             self.assertEqual(response.status_code, 200)
             self.assertIsNone(response.json()["expected_close_date"])
+            self.assertIsNone(response.json()["next_close_date"])
         calendar.assert_called_once()
 
     def test_efinance_close_only_sets_ohlc_synthesized_end_to_end(self) -> None:

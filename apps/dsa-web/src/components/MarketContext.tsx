@@ -8,11 +8,11 @@ const indices = [
   { code: 'sz399006', name: '创业板指', en: 'ChiNext' },
 ];
 
-async function readIndex({ code, name }: typeof indices[number], today: string) {
+async function readIndex({ code, name }: typeof indices[number]) {
   try {
     const history = await stocksApi.getHistory(code, 120);
     if (history.stockCode !== code || history.stockName !== name || history.period !== 'daily') return null;
-    return dailyReview(history, today);
+    return history;
   } catch {
     return null;
   }
@@ -22,13 +22,14 @@ export default function MarketContext({ today }: { today: string }) {
   const { language } = useUiLanguage();
   const t = (zh: string, en: string) => language === 'en' ? en : zh;
   const [busy, setBusy] = useState(false);
-  const [rows, setRows] = useState<Awaited<ReturnType<typeof readIndex>>[]>();
+  const [histories, setHistories] = useState<Awaited<ReturnType<typeof readIndex>>[]>();
   async function refresh() {
     setBusy(true);
-    setRows(undefined);
-    setRows(await Promise.all(indices.map(index => readIndex(index, today))));
+    setHistories(undefined);
+    setHistories(await Promise.all(indices.map(readIndex)));
     setBusy(false);
   }
+  const rows = histories?.map(history => history && dailyReview(history,today));
   const valid = rows?.filter(row => row?.current);
   const [a,b] = valid?.map(row => row?.signal) ?? [];
   const summary = !a || !b ? t('覆盖不足，暂不合并','Insufficient coverage')

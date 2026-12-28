@@ -1,9 +1,8 @@
 import DecisionSummary from './DecisionSummary';
 import DecisionReview from './DecisionReview';
 import { useState } from 'react';
-import type { StockHistoryResponse } from '../api/stocks';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { trendOf } from '../utils/investment';
+import { closeExpired, type dailyReview } from '../utils/investment';
 
 type Note = { code: string; reason: string; invalidation: string; due: string };
 export type Decision = Note & {
@@ -34,15 +33,16 @@ function read(): Decision[] | null {
   } catch { return null; }
 }
 
-export default function DecisionJournal({note,history,onPick}: {
-  note?: Note; history?: StockHistoryResponse; onPick: (code:string) => void;
+export default function DecisionJournal({note,review,onPick,onExpired}: {
+  note?: Note; review?: ReturnType<typeof dailyReview>; onPick: (code:string) => void; onExpired: () => void;
 }) {
   const {language} = useUiLanguage();
   const t = (zh:string,en:string) => language === 'en' ? en : zh;
   const [rows,setRows] = useState(read);
   const [error,setError] = useState(false);
-  const signal = note && history?.stockCode === note.code && history.period === 'daily' && trendOf(history.data);
-  const eligible = signal && signal.date === history?.expectedCloseDate && signal.date <= day(new Date());
+  const history = review?.history;
+  const signal = review?.signal;
+  const eligible = note && history?.stockCode === note.code && history.period === 'daily' && review?.current && signal;
   const label = (view:Decision['view']) => view === 'above' ? t('跑赢沪深300','Beat CSI 300') : t('跑输沪深300','Lag CSI 300');
 
   function write(update:(latest:Decision[]) => Decision[]) {
@@ -61,14 +61,19 @@ export default function DecisionJournal({note,history,onPick}: {
     <p className="text-sm text-secondary-text">{t('仅保存在本浏览器，删除复核记录会保留留档。按上海时间记录，留档限查询时最近已收盘交易日。价格仅供核对。',
       'Browser only. Archives survive note deletion. Shanghai time. Only the latest completed session at query time is eligible. Prices are for reference only.')}</p>
     {!rows ? <p role="alert">{t('留档读取异常，已停止写入','Journal unavailable. Writes disabled.')}</p> :
-      !note || !eligible ? <p>{t('选择已保存记录的股票，待日线校验通过后可留档。','Choose a saved note with valid daily bars.')}</p> :
+      !note ? <p>{t('选择已保存记录的股票，待日线校验通过后可留档。','Choose a saved note with valid daily bars.')}</p> :
+      !eligible ? <a href="#thesis-editor" className="underline">{t('暂不能留档，返回笔记核对日线','Recording paused. Review daily bars in your note.')}</a> :
       <div className="my-3 space-y-2 rounded-lg border border-border p-3">
         <p>{t('已保存版本','Saved version')} · {note.code} · {signal.date} · {signal.close}</p>
         <p>{note.reason} · {note.invalidation}</p>
         <div className="flex flex-wrap gap-2">
           {(['above','below'] as const).map(view => <button key={view} className={button} onClick={() => {
-            const recordedAt = new Date().toISOString();
-            if (signal.date > day(new Date(recordedAt))) return;
+            const now = new Date();
+            if (signal.date > day(now) || closeExpired(history, now)) {
+              onExpired();
+              return;
+            }
+            const recordedAt = now.toISOString();
             write(latest => [{...note,recordedAt,benchmark:'sh000300',view,date:signal.date,close:signal.close,
               adjustment:history?.priceAdjustment ?? 'unknown',source:history?.dataSource ?? '—'},...latest]);
           }}>{t('留档','Record')} · {label(view)}</button>)}

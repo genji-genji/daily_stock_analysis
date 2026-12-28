@@ -43,6 +43,7 @@ from src.services.import_parser import (
     parse_import_from_text,
 )
 from src.services.stock_service import StockService
+from src.core.trading_calendar import get_next_trading_date
 from src.services.market_sentiment import SentimentCalendarUnavailable, latest_closed_session
 from src.services.stock_profile_service import InvalidStockProfileCode, StockProfileService
 from src.services.run_diagnostics import sanitize_diagnostic_text
@@ -543,10 +544,14 @@ def get_stock_history(
     """
     try:
         # Capture the cutoff before fetching bars. A request can span the closing bell.
-        expected_close_date = None
+        expected_close_date = next_close_date = None
         if period == "daily" and re.fullmatch(r"(?:sh|sz|bj)?[0-9]{6}", stock_code, re.IGNORECASE):
             try:
-                expected_close_date = latest_closed_session().isoformat()
+                latest = latest_closed_session()
+                expected_close_date = latest.isoformat()
+                upcoming = get_next_trading_date("cn", latest)
+                if upcoming is not None:
+                    next_close_date = upcoming.isoformat()
             except SentimentCalendarUnavailable:
                 pass
         service = StockService()
@@ -579,6 +584,7 @@ def get_stock_history(
             period=period,
             data=data,
             expected_close_date=expected_close_date,
+            next_close_date=next_close_date,
             data_source=result.get("data_source"),
             price_adjustment=result.get("price_adjustment"),
             ohlc_synthesized=result.get("ohlc_synthesized"),

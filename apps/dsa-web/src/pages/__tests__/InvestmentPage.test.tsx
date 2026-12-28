@@ -167,6 +167,19 @@ it('uses completed sessions across holidays and rejects a late Friday close on M
   expect(dailyReview({...friday,expectedCloseDate:'2024-02-30'},monday).invalid).toBe(true);
 });
 
+it('expires a pre-close query precisely at the next exchange close and never promotes its partial bar', () => {
+  const history = {
+    stockCode:'000002',period:'daily',expectedCloseDate:'2025-03-07',nextCloseDate:'2025-03-10',
+    data:[...bars,{...bars[0],date:'2025-03-07'},{...bars[1],date:'2025-03-10'}],
+  };
+  const at = (stamp:string) => dailyReview(history,'2025-03-10',new Date(stamp));
+  expect(at('2025-03-10T06:59:59.999Z')).toMatchObject({current:true,omitted:true});
+  expect(at('2025-03-10T07:00:00Z')).toMatchObject({
+    current:false,expired:true,signal:{date:'2025-03-07',close:1},
+  });
+  expect(dailyReview({...history,nextCloseDate:'2025-03-07'},'2025-03-10').invalid).toBe(true);
+});
+
 it('keeps stale daily prices available to study without claiming a trend or archiving a decision', async () => {
   const note = {code:'000002',reason:'旧行情样本',invalidation:'示例',due:'2025-01-01'};
   localStorage.setItem('dsa.investment.theses.v1', JSON.stringify([note]));
@@ -176,7 +189,9 @@ it('keeps stale daily prices available to study without claiming a trend or arch
   try {
     render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
     fireEvent.click(screen.getByText('旧行情样本'));
-    await screen.findByText(/日线尚未更新至 2025-03-03/);
+    await screen.findByText('日线尚未更新至 2025-03-03');
+    expect(screen.queryByText('用已保存的记录留档')).not.toBeInTheDocument();
+    expect(screen.getByText('重新查询个股日线')).toBeVisible();
     expect(screen.getByRole('img',{name:'收盘价走势'})).toBeVisible();
     expect(screen.queryByText('均线多头排列')).not.toBeInTheDocument();
     expect(screen.queryByText('留档 · 跑赢沪深300')).not.toBeInTheDocument();

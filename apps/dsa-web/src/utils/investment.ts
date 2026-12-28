@@ -22,10 +22,18 @@ export function trendOf(data: StockKLineItem[]) {
   };
 }
 
+export function closeExpired(history: StockHistoryResponse, now: Date) {
+  const next = history.nextCloseDate;
+  return !!next && now.getTime() >= Date.parse(next + 'T15:00:00+08:00');
+}
+
 // Keep the raw API response intact for callers that need intraday observations.
-export function dailyReview(history: StockHistoryResponse, today: string) {
+export function dailyReview(history: StockHistoryResponse, today: string, now = new Date()) {
   const expected = history.expectedCloseDate;
-  const invalid = (expected != null && (!validDate(expected) || expected > today))
+  const next = history.nextCloseDate;
+  const expired = closeExpired(history, now);
+  const invalid = (next != null && (!validDate(next) || !expected || next <= expected))
+    || (expected != null && (!validDate(expected) || expected > today))
     || history.data.some(({date}) => !validDate(date) || date > today
       || (expected && date > expected && date !== today));
   const bars = invalid ? [] : history.data.filter(b => b.date !== today || expected === today);
@@ -34,14 +42,16 @@ export function dailyReview(history: StockHistoryResponse, today: string) {
     history: { ...history, data: bars },
     signal,
     invalid,
+    expired,
     omitted: !invalid && bars.length < history.data.length,
-    current: !!signal && signal.date === expected,
+    current: !expired && !!signal && signal.date === expected,
   };
 }
 
 export function dailyNotice(review: ReturnType<typeof dailyReview>, t: (zh:string,en:string) => string) {
   const expected = review.history.expectedCloseDate;
   if (review.invalid) return t('日线日期异常，请核对','Invalid daily dates. Please verify.');
+  if (review.expired) return t('查询后已再次收盘，请重新核对日线。','Another session has closed. Check the daily bars again.');
   if (!expected) return t('收盘日未核实，仅供回看','Closing session unverified. Historical view only.');
   if (review.signal && !review.current) return t('日线尚未更新至 ','Daily bars have not reached ') + expected;
   if (review.omitted) return t('已排除当日未确认的日线','Excluded today’s unconfirmed bar');

@@ -104,6 +104,29 @@ export default function InvestmentPage() {
   });
   const [notes, setNotes] = useState(readTheses);
   const [notice, setNotice] = useState<'saved' | 'error' | 'removed' | null>(null);
+  // Re-evaluate open charts at Shanghai midnight and the closing bell, without fetching quotes.
+  const [, setClock] = useState(0);
+  useEffect(() => {
+    let timer: number;
+    const schedule = () => {
+      const now = new Date();
+      const day = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(now);
+      const close = Date.parse(day + 'T15:00:00+08:00');
+      const next = now.getTime() < close ? close : close + 9 * 3600000;
+      timer = window.setTimeout(update, next - now.getTime());
+    };
+    function update() {
+      window.clearTimeout(timer);
+      setClock(n => n+1);
+      schedule();
+    }
+    schedule();
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', update);
+    };
+  }, []);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
   const current = notes?.find(n => n.code === symbol);
   const ordered = [...(notes ?? [])].sort((a,b) => a.due.localeCompare(b.due));
@@ -132,6 +155,10 @@ export default function InvestmentPage() {
   const daily = chart?.value && dailyReview(chart.value, today);
   const signals = daily?.signal;
   const barNotice = daily && dailyNotice(daily,t);
+  const recheck = () => {
+    setDestination('trend-result');
+    retry(v => v+1);
+  };
   const strategy = query.split(':')[0];
   const portfolio = account?.value;
   const snapshotOnly = !!review && isEmptyLedger(portfolio);
@@ -373,7 +400,7 @@ export default function InvestmentPage() {
             t('移出自选','Remove') : t('加入自选','Watch')}</button>}</div>
           {barNotice && <p role={daily?.current ? 'status' : 'alert'} className="my-2 rounded-lg bg-amber-500/10 p-2">{barNotice}</p>}
           {!chart ? loading : chart.failed ? failure : !signals ? t('需要至少60根有效且日期唯一的日线。','Need at least 60 distinct daily closes.') :
-            <><p className={muted}>{signals.date} · {chart.value?.priceAdjustment === 'forward' ? t('前复权','Forward adjusted') :
+            <><p className={muted}>{signals.date} · {chart.value?.dataSource || t('来源未披露','Provider unknown')} · {chart.value?.priceAdjustment === 'forward' ? t('前复权','Forward adjusted') :
               chart.value?.priceAdjustment === 'backward' ? t('后复权','Backward adjusted') :
               chart.value?.priceAdjustment === 'unadjusted' ? t('不复权','Unadjusted') : t('复权口径未知','Adjustment unknown')}</p>
             {daily.current && <div className="mt-2 text-xl">{signals.state === 'rising' ? t('均线多头排列','Uptrend') :
@@ -418,7 +445,16 @@ export default function InvestmentPage() {
             }}>{t('删除记录','Delete note')}</button>}</div>
           {notice && <p role="status">{notice === 'saved' ? t('已保存','Saved') : notice === 'removed' ?
             t('已删除','Removed') : t('保存失败，请检查内容或浏览器存储。','Check your fields or browser storage.')}</p>}
-          {current && <a href="#journal" className="underline">{t('用已保存的记录留档','Archive saved note')}</a>}
+          {current && (daily?.current
+            ? <a href="#journal" className="underline">{t('用已保存的记录留档','Archive saved note')}</a>
+            : <div className="space-y-2 text-sm" role="status">
+              {!chart ? loading : <>
+                <p>{t('已保存笔记，暂不能留档。','Note saved. Recording is paused.')}
+                  {signals && <> {t('日线截至','Bars through')} {signals.date} · </>}
+                  {barNotice || (chart.failed ? failure : t('缺少有效日线。','Valid daily bars required.'))}</p>
+                <button type="button" className={btn} onClick={recheck}>{t('重新查询个股日线','Refresh stock history')}</button>
+              </>}
+            </div>)}
         </form>}
       </section>
       <section className={card + ' md:col-span-2'}>
@@ -430,7 +466,7 @@ export default function InvestmentPage() {
           <span>{n.due <= today && t('待复核 · ','Due · ')}{n.due}</span></button>)}
       </section>
       <section id="journal" className={card + ' scroll-mt-20 md:col-span-2'}>
-        <DecisionJournal note={current} history={daily?.history} onPick={pick} />
+        <DecisionJournal note={current} review={daily} onPick={pick} onExpired={() => setClock(n => n+1)}/>
       </section>
     </div>
     </div>

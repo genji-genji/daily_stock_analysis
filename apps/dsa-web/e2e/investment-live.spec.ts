@@ -667,7 +667,13 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   await page.goto(url.href);
   const candidate = page.getByRole('button', { name: /· (?:sh|sz)?[036][0-9]{5}/i }).first();
   await expect(candidate).toBeVisible({timeout: 15000});
+  const quote = page.waitForResponse(r => r.url().includes('/stocks/') && r.url().includes('/history?'), {timeout:35000});
   await candidate.click();
+  const {data,expected_close_date:expected,next_close_date:next} = await (await quote).json();
+  expect(expected).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(next).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  const last = data.map((bar:{date:string}) => bar.date).filter((date:string) => date <= expected).sort().at(-1);
+  expect(last).toBeTruthy();
   const chart = page.getByRole('img', {name:'收盘价走势'});
   await expect(chart).toBeVisible({timeout: 35000});
   await expect(chart).toBeInViewport();
@@ -679,9 +685,21 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   await page.getByLabel('复核日期').fill('2020-01-01');
   await page.getByRole('button', {name:'保存记录'}).click();
   await expect(page.getByText('已保存', {exact:true})).toBeVisible();
-  await page.getByText('用已保存的记录留档').click();
-  await page.getByText('留档 · 跑赢沪深300').click();
-  await expect(page.getByText('研究判断留档 · 1')).toBeVisible();
+  const expired = Date.now() >= Date.parse(next + 'T15:00:00+08:00');
+  const eligible = last === expected && !expired;
+  if (eligible) {
+    await page.getByText('用已保存的记录留档').click();
+    await page.getByText('留档 · 跑赢沪深300').click();
+    await expect(page.getByText('研究判断留档 · 1')).toBeVisible();
+  } else {
+    const editor = page.locator('#thesis-editor');
+    await expect(editor).toContainText('日线截至 ' + last);
+    await expect(editor).toContainText(expired ? '查询后已再次收盘' : '日线尚未更新至 ' + expected);
+    await expect(editor.getByText('重新查询个股日线')).toBeVisible();
+    await expect(page.getByText('用已保存的记录留档')).toHaveCount(0);
+    await expect(page.getByRole('button',{name:/留档 · 跑/})).toHaveCount(0);
+    await expect(page.getByText('研究判断留档 · 0')).toBeVisible();
+  }
   for (const width of [390, 320, 768]) {
     await page.setViewportSize({width, height: 844});
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -695,9 +713,59 @@ test('mobile candidate to disclosures, local note and due review', async ({ page
   page.once('dialog', dialog => dialog.accept());
   await page.getByRole('button', {name:'删除记录'}).click();
   await expect(page.getByText('已删除')).toBeVisible();
+  if (eligible) {
+    await page.locator('#journal summary').click();
+    await expect(page.getByText('原失效条件 · 测试条件')).toBeVisible();
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByText('删除留档').click();
+  }
+  await expect(page.getByText('研究判断留档 · 0')).toBeVisible();
+});
+
+test('a new close pauses recording until a fresh daily series arrives and the note is confirmed', async ({page}) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.clock.install({time:new Date('2025-03-07T06:58:00Z')});
+  let reads = 0;
+  await page.route('**/stocks/000002/history?*',route => {
+    reads++;
+    const before = reads === 1;
+    const updated = reads >= 3;
+    const data = Array.from({length:65},(_,i)=>({
+      date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+      open:9,high:11,low:8,close:10,volume:100,
+    }));
+    if (before || updated) data.push({date:'2025-03-07',open:9,high:11,low:8,close:updated?11:8,volume:100});
+    return route.fulfill({json:{stock_code:'000002',period:'daily',data,
+      expected_close_date:before?'2025-03-06':'2025-03-07',next_close_date:before?'2025-03-07':'2025-03-10'}});
+  });
+  await page.goto(url.href);
+  await page.getByPlaceholder('六位 A 股代码').fill('000002');
+  await page.getByRole('button',{name:'查看趋势'}).click();
+  await page.getByLabel('关注理由').fill('示例观察');
+  await page.getByLabel('失效条件').fill('示例条件');
+  await page.getByLabel('复核日期').fill('2025-03-10');
+  await page.getByRole('button',{name:'保存记录'}).click();
+  const editor = page.locator('#thesis-editor');
+  await expect(page.getByText('留档 · 跑赢沪深300')).toBeVisible();
+  await page.clock.fastForward('03:00');
+  await expect(editor).toContainText('查询后已再次收盘');
+  await expect(page.getByRole('button',{name:/留档 · 跑/})).toHaveCount(0);
+  expect(reads).toBe(1);
+  await editor.getByText('重新查询个股日线').click();
+  await expect(editor).toContainText('日线尚未更新至 2025-03-07');
+  await expect(page.getByText('用已保存的记录留档')).toHaveCount(0);
+  await editor.getByText('重新查询个股日线').click();
+  await editor.getByText('用已保存的记录留档').click();
+  await expect(page.getByText('研究判断留档 · 0')).toBeVisible();
+  await expect(page.locator('#journal')).toContainText('2025-03-07 · 11');
+  await page.getByText('留档 · 跑赢沪深300').click();
+  await expect(page.getByText('研究判断留档 · 1')).toBeVisible();
+  await page.reload();
   await page.locator('#journal summary').click();
-  await expect(page.getByText('原失效条件 · 测试条件')).toBeVisible();
-  page.once('dialog', dialog => dialog.accept());
+  await expect(page.getByText('原失效条件 · 示例条件')).toBeVisible();
+  await expect(page.locator('#journal')).toContainText('日线 · 2025-03-07 · 11');
+  page.once('dialog',dialog=>dialog.accept());
   await page.getByText('删除留档').click();
   await expect(page.getByText('研究判断留档 · 0')).toBeVisible();
 });
