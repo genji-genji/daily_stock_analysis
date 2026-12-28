@@ -115,6 +115,42 @@ type MatchedWindow = {
   outcomes: {mode: Mode; loss: number; pnl: number; breached: boolean}[];
 };
 
+const lossEpsilon = 1e-7;
+const pnlCents = (pnl: number) => Math.sign(pnl) * Math.round(Math.abs(pnl) * 100);
+
+// Each close gives a linear constraint on the two starting amounts sold at day one.
+// An early breach or a fee can make a larger sale worse. Verify the actual amounts.
+function nextCloseFit(p: Portfolio) {
+  const paths: [number, number, number][] = [];
+  let lower = 0;
+  function add(pnl: number, left: number, right: number) {
+    paths.push([pnl,left,right]);
+    const gap = -p.limit - pnl;
+    if (gap <= lossEpsilon) return;
+    const benefit = p.values[0] * left + p.values[1] * right;
+    lower = benefit > 0 ? Math.max(lower, gap / benefit) : Infinity;
+  }
+  const fits = (a: number, b: number) => paths.every(([pnl,left,right]) =>
+    -(pnl + a * left + b * right) <= p.limit + lossEpsilon);
+  function minimum() {
+    // Check the tightest lower bound against every upper bound, including fees.
+    const fraction = Math.min(1,lower);
+    return fits(p.values[0] * fraction, p.values[1] * fraction) ? fraction : null;
+  }
+  function trialCuts(fraction: number | null) {
+    if (fraction === null || fraction <= 0) return null;
+    const [x,y] = p.values.slice(0,2).map(v => v * fraction * 100);
+    const neighbors = (v:number) => [...new Set([Math.floor(v), Math.ceil(v)])];
+    const pairs = neighbors(x).flatMap(a => neighbors(y).map(b => ({
+      a:a/100, b:b/100, distance:(a-x)**2 + (b-y)**2,
+    })));
+    const best = pairs.sort((a,b) => a.distance - b.distance).find(({a,b}) =>
+      a <= p.values[0] && b <= p.values[1] && a+b > 0 && fits(a,b));
+    return best ? [best.a,best.b] : null;
+  }
+  return {add,minimum,trialCuts};
+}
+
 export function summarizeMatches(windows: MatchedWindow[]) {
   return modes.map((mode, k) => {
     let breaches = 0, worst = 0, ahead = 0, behind = 0, positive = 0;
@@ -122,8 +158,8 @@ export function summarizeMatches(windows: MatchedWindow[]) {
       const outcome = window.outcomes[k];
       if (outcome.breached) breaches++;
       worst = Math.max(worst, outcome.loss);
-      const cents = Math.round(outcome.pnl * 100);
-      const hold = Math.round(window.outcomes[0].pnl * 100);
+      const cents = pnlCents(outcome.pnl);
+      const hold = pnlCents(window.outcomes[0].pnl);
       if (cents > hold) ahead++;
       if (cents < hold) behind++;
       if (cents > 0) positive++;
@@ -175,9 +211,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
   }));
   const years = new Map<string, {windows: number; breaches: number[]; worst: number[]}>();
   let up = 0, down = 0, weakWindows = 0, weakWins = 0, asSevere = 0;
-  // Intersect the feasible fractions for every path and every intermediate
-  // close. A later sale cannot repair a breach at the first close.
-  let lower = 0, upper = 1;
+  const fit = nextCloseFit(p);
   const split = Math.floor(dates.length / 2);
   const validation = {
     through: dates[split - 1], fraction: null as number | null,
@@ -211,7 +245,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     }
     if (start >= horizon && [0, 1].every(k => change(prices[k], start, horizon) <= metrics[k].move60))
       asSevere++;
-    let holdEnd = 0;
+    let holdCents = 0;
     for (const [modeIndex, row] of summaries.entries()) {
       const trades = amounts.map((v, k) => v ? sales(row.mode, prices[k], start, trigger) : []);
       if (row.mode === 'rebound' && !trades.some(t => t.length)) row.neverTriggered++;
@@ -220,14 +254,13 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
         const ratio = (k: number, day: number) => prices[k][start + day] / prices[k][start];
         pnl = p.values.reduce((sum, v, k) => sum + v * (ratio(k, d) - 1), 0);
         if (row.mode === 'hold') {
-          const delta = [0, 1].reduce((sum, k) =>
-            sum + p.values[k] * (ratio(k, 1) * (1 - fee) - ratio(k, d)), 0);
-          if (start >= split && validation.fraction !== null)
+          const left = ratio(0, 1) * (1 - fee) - ratio(0, d);
+          const right = ratio(1, 1) * (1 - fee) - ratio(1, d);
+          fit.add(pnl,left,right);
+          if (start >= split && validation.fraction !== null) {
+            const delta = p.values[0] * left + p.values[1] * right;
             validationLoss = Math.max(validationLoss, -pnl - validation.fraction * delta);
-          const gap = -p.limit - pnl;
-          if (delta > 0) lower = Math.max(lower, gap / delta);
-          else if (delta < 0) upper = Math.min(upper, gap / delta);
-          else if (gap > 1e-7) lower = Infinity;
+          }
         }
         trades.forEach((orders, k) => {
           for (const [day, fraction] of orders) {
@@ -236,26 +269,27 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
         });
         loss = Math.max(loss, -pnl);
       }
+      const endCents = pnlCents(pnl);
       if (row.mode === 'hold') {
         // Freeze the fraction before seeing any of the test period.
         // Windows straddling the split are excluded from both halves.
-        if (start + horizon === split - 1 && lower <= upper) validation.fraction = lower;
+        if (start + horizon === split - 1) validation.fraction = fit.minimum();
         if (start >= split && validation.fraction !== null) {
           validation.windows++;
           validation.worst = Math.max(validation.worst, validationLoss);
-          if (validationLoss > p.limit + 1e-7) validation.breaches++;
+          if (validationLoss > p.limit + lossEpsilon) validation.breaches++;
         }
-        holdEnd = pnl;
-        if (pnl > 0) up++;
-        if (pnl < 0) down++;
+        holdCents = endCents;
+        if (holdCents > 0) up++;
+        if (holdCents < 0) down++;
         if (allWeak) {
           weakWindows++;
-          if (pnl > 0) weakWins++;
+          if (holdCents > 0) weakWins++;
         }
       }
-      if (holdEnd > 0) row.missedUpside += holdEnd - pnl;
-      if (holdEnd < 0) row.savedDownside += pnl - holdEnd;
-      const breached = loss > p.limit + 1e-7;
+      if (holdCents > 0) row.missedUpside += (holdCents - endCents) / 100;
+      if (holdCents < 0) row.savedDownside += (endCents - holdCents) / 100;
+      const breached = loss > p.limit + lossEpsilon;
       match?.outcomes.push({mode: row.mode, loss, pnl, breached});
       if (similar && !match && row.mode === 'hold') {
         overlapping++;
@@ -270,12 +304,13 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
       if (start === windows - 1) { row.recentLoss = loss; row.recentEnd = pnl; }
     }
   }
+  const minFraction = fit.minimum();
   return {
     first: dates[0], last: dates[last], windows, metrics, weakWindows, weakWins, asSevere, up, down,
     comparison: {eligible, matches, reference: dates[referenceStart], cuts: [...amounts], trigger, fee,
       overlapping, overlappingBreaches},
     ...fundDays(dates, prices, p.values),
-    minFraction: lower <= upper ? lower : null, validation,
+    minFraction, trialCuts:fit.trialCuts(minFraction), validation, flat:windows-up-down,
     years: Array.from(years, ([year, values]) => ({year, ...values})),
     rows: summaries.map(row => ({ ...row, missedUpside: up ? row.missedUpside / up : null,
       savedDownside: down ? row.savedDownside / down : null })),

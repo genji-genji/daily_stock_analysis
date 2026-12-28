@@ -74,6 +74,58 @@ it('bounds the fraction on the entire path and freezes the earlier fit before va
   expect(r.asSevere).toBe(0);
 });
 
+it('keeps a hold exactly at the limit feasible when redemption fees make any cut worse', () => {
+  const data = series(180);
+  data[0].prices.fill(70,1);
+  const r = comparePortfolio({...portfolio,limit:30}, data, [100,0], .05, .01);
+  expect(r.rows[0].breaches).toBe(0);
+  expect(r.rows[1].breaches).toBe(1);
+  expect(r.minFraction).toBe(0);
+  expect(r.validation.fraction).toBe(0);
+  expect(r.validation.windows).toBe(30);
+});
+
+it('rechecks nearby cent pairs when rounding both cuts up would breach the loss limit', () => {
+  const p = {...portfolio,values:[100,200,500.01]};
+  const data = series();
+  data[0].prices.fill(130,2);
+  data[1].prices.fill(80,2);
+  data[2].prices.fill(97,2);
+  const r = comparePortfolio(p, data, [0,0], .05, 0);
+  expect(r.minFraction).toBeCloseTo(.50003,10);
+  expect(comparePortfolio(p,data,[50.01,100.01],.05,0).rows[1].breaches).toBe(1);
+  expect(r.trialCuts).toEqual([50,100.01]);
+  expect(comparePortfolio(p,data,r.trialCuts!,.05,0).rows[1].breaches).toBe(0);
+});
+
+it('withholds a preset when opposite constraints require a fraction of one cent', () => {
+  const data = series();
+  data[0].prices[2] = 80;
+  data[0].prices[3] = 120;
+  data[2].prices.fill(1000);
+  data[2].prices[2] = 899.99;
+  data[2].prices[3] = 700.01;
+  const p = {...portfolio,values:[100,200,100]};
+  const r = comparePortfolio(p,data,[0,0],.05,0);
+  expect(r.minFraction).toBeCloseTo(.50005,10);
+  expect(r.trialCuts).toBeNull();
+  for (const amount of [50,50.01]) {
+    expect(comparePortfolio(p,data,[amount,100],.05,0).rows[1].breaches).toBe(1);
+  }
+});
+
+it('treats balanced and sub-cent final results as ties for upside and downside groups', () => {
+  const p = {...portfolio,values:[100,100,100]};
+  for (const price of [90,90.001,89.999]) {
+    const data = series();
+    data[0].prices[60] = 110;
+    data[1].prices[60] = price;
+    const r = comparePortfolio(p,data,[50,0],.05,0);
+    expect(r).toMatchObject({up:0,down:0,flat:1});
+    expect(r.rows[1]).toMatchObject({missedUpside:null,savedDownside:null});
+  }
+});
+
 it('reads only supported snapshot fields and preserves leading zeros', () => {
   const data = {currency:'CNY', cash: 2, additional_investment_loss_tolerance: 4, positions: [
     {type:'fund', code:'000011', value:4}, {type:'fund', code:'123456', value:2},

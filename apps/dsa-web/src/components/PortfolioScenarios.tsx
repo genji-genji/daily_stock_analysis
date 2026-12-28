@@ -22,8 +22,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
   const target = r.minFraction;
   const [hold, next, , rebound] = r.rows;
   const weaker = r.metrics.slice(0, 2).filter(m => m.weak && m.move60 < r.metrics[3].move60);
-  const cuts = target === null ? [] : p.values.slice(0, 2).map(v =>
-    Math.min(v, Math.ceil(v * target * 100) / 100).toFixed(2));
+  const cuts = r.trialCuts?.map(value => value.toFixed(2));
   const modes = {
     hold: t('继续持有', 'Hold'), next: t('次日减仓', 'Next close'),
     staged: t('分两次减', 'Two stages'), rebound: t('等待反弹', 'Wait for rebound'),
@@ -98,11 +97,22 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
       <h4 className="font-semibold">{t('按相同比例减仓的压力测试','Equal-percentage stress test')}</h4>
       {target === null ? <p>{t('即使允许全部赎回，也没有能覆盖所有历史路径的统一比例。',
         'No single fraction of both funds met the limit across all paths.')}</p> :
-        <p>{t('若要求样本中所有窗口均不超限，次日按同一比例减两只基金，最低比例约',
-          'Approximate minimum cut at next close to meet this limit throughout this sample')}
-          {' '}{pct(target)} · {cuts.join(' / ')} {t('元','CNY')}</p>}
-      {target !== null && target > 0 && <button className={button} onClick={() => fill(cuts)}>
-        {t('填入测试金额，再比较','Use amounts for a new comparison')}</button>}
+        target === 0 ? <p>{t('原仓在全部历史窗口内均未超限，样本所需最低比例为 0%。',
+          'Hold stayed within the limit throughout this sample. Minimum fraction 0%.')}</p> :
+        <>
+          <p>{t('若要求样本中所有窗口均不超限，次日按同一比例减两只基金，最低比例约',
+            'Approximate minimum cut at next close to meet this limit throughout this sample')}
+            {' '}{target < 0.00005 ? '< 0.01%' : pct(target)}</p>
+          {cuts ? <>
+            <p>{t('按分取整后逐日复核通过的试算金额','Trial amounts rounded to cents and checked against every close')}
+              {' · '}{cuts.join(' / ')} {t('元','CNY')}</p>
+            <button className={button} onClick={() => fill(cuts)}>
+              {t('填入测试金额，再比较','Use amounts for a new comparison')}</button>
+          </> : <p role="status">{t('两只基金分别向上或向下取整到分，所有组合都曾超限，暂不提供填入金额。',
+            'Nearby cent amounts breached the limit in at least one window. No preset available.')}</p>}
+          <p className="text-xs">{t('两只基金可能一涨一跌，多减上涨的一只也可能加大组合亏损。按分取整会改变两只基金的实际试减比例。',
+            'The funds can move in opposite directions. Cutting more of a rising fund can increase losses. Rounding changes each simulated fraction.')}</p>
+        </>}
       <p>{t('这个比例利用了全部历史，实际可能亏得更多。它只用于比较压力，不是预测或交易指令。',
         'Fitted to the entire sample. Future losses may be larger. For comparison only.')}</p>
       <h4 className="font-semibold">{t('换一段行情还管用吗？','Did the rule hold up later?')}</h4>
@@ -112,9 +122,9 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
           {t('冻结这个比例，后 300 日最大亏损','Applied unchanged to the last 300 sessions, worst loss')}
           {' '}¥{money(r.validation.worst)} · {t('超限窗口','Breaches')} {r.validation.breaches}/{r.validation.windows}</p>}
     </div>
-    <p className="text-xs text-muted-foreground">{t('按持有方案期末盈亏分组，与持有相比计算少赚和少亏。盈利 / 亏损窗口',
-      'Mean differences vs hold, grouped by final hold P/L. Positive / negative windows')}
-      {' '}{r.up} / {r.down}。{t('窗口重叠，频次不能当成未来概率。未计现金利息、到账延迟或交易限制。',
+    <p className="text-xs text-muted-foreground">{t('持有到期的损益按分比较。盈利时计算平均少赚，亏损时计算平均少亏，持平不计入两组。盈利 / 亏损 / 持平窗口',
+      'Mean differences vs hold, grouped by final hold P/L rounded to cents. Ties excluded from both means. Positive / negative / flat windows')}
+      {' '}{r.up} / {r.down} / {r.flat}。{t('窗口重叠，频次不能当成未来概率。未计现金利息、到账延迟或交易限制。',
         'Overlapping counts are not probabilities. No cash yield, settlement delays or trading restrictions.')}</p>
   </div>;
 }

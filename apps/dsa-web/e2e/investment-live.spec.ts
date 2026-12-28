@@ -255,6 +255,52 @@ test('portfolio scenarios use code-only requests, invalidate edits and fit mobil
   await expect(panel.getByLabel('基金一代码')).toHaveValue('');
 });
 
+test('cent presets pass a full replay or are withheld when nearby amounts cannot work', async ({page}) => {
+  const url = new URL('/investment#scenarios',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  let tight = false;
+  const dates = Array.from({length:600},(_,i) => new Date(Date.UTC(2023,0,i+1)).toISOString().slice(0,10));
+  await page.route('**/scenario-prices?*',route => {
+    const address = new URL(route.request().url());
+    const code = address.pathname.split('/').at(-2);
+    const kind = address.searchParams.get('kind');
+    const prices = Array(600).fill(tight && kind==='stock' ? 1000 : 100);
+    if (tight) {
+      if (code==='111111') prices.splice(-2,2,80,120);
+      if (kind==='stock') prices.splice(-2,2,899.99,700.01);
+    } else {
+      if (code==='111111') prices[599] = 130;
+      if (code==='222222') prices[599] = 80;
+      if (kind==='stock') prices[599] = 97;
+    }
+    return route.fulfill({json:{code,kind,prices,dates,name:'测试',source:'fixture'}});
+  });
+  await page.goto(url.href);
+  const panel = page.locator('#scenarios');
+  for (const [label,value] of [
+    ['基金一代码','111111'],['基金二代码','222222'],['沪深股票代码','600001'],
+    ['基金一市值','100'],['基金二市值','200'],['沪深股票市值','500.01'],
+    ['现金（元）','10'],['亏损参考线（元）','20'],
+  ]) await panel.getByLabel(label,{exact:true}).fill(value);
+  const run = panel.getByRole('button',{name:'比较四种方案'});
+  const preset = panel.getByRole('button',{name:'填入测试金额，再比较'});
+  await run.click();
+  await expect(panel.getByText(/逐日复核通过.*50.00 \/ 100.01/)).toBeVisible();
+  await expect(panel.getByText(/盈利 \/ 亏损 \/ 持平窗口/)).toContainText('0 / 1 / 539');
+  await preset.click();
+  await expect(panel.getByLabel('基金一试减金额')).toHaveValue('50.00');
+  await expect(panel.getByLabel('基金二试减金额')).toHaveValue('100.01');
+  await run.click();
+  await expect(panel.getByText('次日减仓',{exact:true}).locator('..')).toContainText('超限窗口 0/540');
+  tight = true;
+  await panel.getByLabel('沪深股票市值').fill('100');
+  await run.click();
+  await expect(panel.getByText(/所有组合都曾超限/)).toBeVisible();
+  await expect(preset).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test('fund declines use aligned days, separate contrary examples and reset with the simulation',async ({page})=>{
   const url=new URL('/investment',origin);
   expect(url.hostname).toBe('127.0.0.1');
