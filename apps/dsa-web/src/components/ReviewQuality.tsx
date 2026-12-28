@@ -51,6 +51,25 @@ function IndexReplay({data}:{data:ReviewAudit['indexReplay']}) {
   </details>;
 }
 
+function PreviewStatus({preview}: {preview:NonNullable<ReviewAudit['preview']>}) {
+  const {language} = useUiLanguage();
+  const t = (zh:string,en:string) => language==='en' ? en : zh;
+  const build = {
+    current:t('部署版本与本机前端源码一致','Preview matches local web sources'),
+    different:t('部署版本与本机前端源码不一致，请核对构建','Preview differs from local web sources. Check the build.'),
+    unknown:t('部署版本待核实','Preview build unverified'),
+  };
+  const browser = {
+    passed:t('持仓页、投研页和压力测试均已显示填报快照','Snapshot visible in holdings, research and stress test'),
+    snapshotFailed:t('快照读取或展示校验失败，请核对本机文件与页面','Snapshot check failed. Check the local file and display.'),
+    failed:t('浏览器未能验证两个页面，请检查本机预览','Browser could not verify both pages. Check the preview.'),
+    unconfigured:t('未配置本机快照，无法验证持仓展示','No local snapshot configured. Holdings display unverified.'),
+    unavailable:t('浏览器不可用，页面展示待核实','Browser unavailable. Rendering unverified.'),
+    skipped:t('本轮未运行浏览器检查','Browser check skipped'),
+  };
+  return <p className="text-sm">{build[preview.build]} · {browser[preview.browser]}</p>;
+}
+
 export default function ReviewQuality() {
   const {language} = useUiLanguage();
   const t = (zh:string,en:string) => language==='en' ? en : zh;
@@ -115,6 +134,7 @@ export default function ReviewQuality() {
             t('功能检查通过','Functional checks passed')}{stale && t(' · 评测已超过三小时',' · Over three hours old')}</p>
         {[report.services,report.tests].map((checks,i)=><p key={i}>{i?t('回归测试组','Test suites'):t('本机服务','Services')} ·
           {Object.keys(checks).length ? Object.entries(checks).map(([k,v])=>k+(v?' ✓':' ✗')).join(' · ') : t('未测','Untested')}</p>)}
+        {report.preview && <PreviewStatus preview={report.preview}/>}
         {report.interrupted && <p role="alert">{t('本次交易日或复盘核对中断，覆盖率与历史表现暂不可用。请检查本机评测日志。',
           'Review audit interrupted. Coverage and historical results unavailable. Check local logs.')}</p>}
       </>}

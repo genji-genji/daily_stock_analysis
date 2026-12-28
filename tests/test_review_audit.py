@@ -136,6 +136,70 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(row["versions"][0]["readable"])
         self.assertFalse(row["versions"][1]["readable"])
 
+    def test_preview_distinguishes_build_drift_from_rendering_failure(self):
+        from scripts.audit_investment import evaluate, preview_build
+
+        read = MagicMock()
+        with patch("scripts.audit_investment._calculate_source_fingerprint", return_value="expected"):
+            for data, outcome in [
+                ({"sourceFingerprint": "expected"}, "current"),
+                ({"sourceFingerprint": "older"}, "different"),
+                ({"sourceFingerprint": None}, "unknown"), ([], "unknown"),
+            ]:
+                read.return_value.json.return_value = data
+                self.assertEqual(preview_build(read), outcome)
+        read.side_effect = ValueError("unavailable")
+        self.assertEqual(preview_build(read), "unknown")
+        result = dict(rows=[], services={"desk": True}, tests={"web": True}, invalid_ids=[])
+        for build, browser, expected in [
+            ("current", "passed", "passed"), ("different", "passed", "review"),
+            ("unknown", "passed", "review"), ("current", "unavailable", "review"),
+            ("current", "unconfigured", "review"), ("current", "skipped", "review"),
+            ("different", "snapshotFailed", "failed"), ("current", "failed", "failed"),
+        ]:
+            result["preview"] = dict(build=build, browser=browser)
+            self.assertEqual(evaluate(result), expected)
+
+    def test_browser_check_only_accepts_allowed_statuses(self):
+        from subprocess import TimeoutExpired
+        from scripts.audit_investment import preview_browser
+
+        with patch("scripts.audit_investment.subprocess.run") as runner:
+            runner.return_value = SimpleNamespace(returncode=0, stdout=b"passed\n")
+            self.assertEqual(preview_browser(), "passed")
+            runner.return_value.stdout = b"passed\nprivate detail"
+            self.assertEqual(preview_browser(), "failed")
+            runner.return_value = SimpleNamespace(returncode=1, stdout=b"passed")
+            self.assertEqual(preview_browser(), "failed")
+            runner.side_effect = TimeoutExpired("node", 45)
+            self.assertEqual(preview_browser(), "failed")
+            runner.side_effect = FileNotFoundError()
+            self.assertEqual(preview_browser(), "unavailable")
+
+    def test_invalid_service_payload_does_not_abort_review_or_expose_data(self):
+        from scripts.audit_investment import probe
+
+        def get(url, **kwargs):
+            response = MagicMock(status_code=200, text='id="root"')
+            if "/screening/" in url:
+                response.json.return_value = None
+            elif "/history/" in url:
+                response.json.return_value = {"content": self.day + " detail" * 20}
+            else:
+                response.json.return_value = {"drawdown": None, "accounts": "private detail"}
+            return response
+
+        report = {"rows": [dict(date=self.day, versions=[dict(id=2)])]}
+        with patch("scripts.audit_investment.requests.Session") as session, \
+                patch("scripts.audit_investment.preview_browser", return_value="snapshotFailed") as check:
+            session.return_value.__enter__.return_value.get.side_effect = get
+            services = probe(report, browser=True)
+            check.assert_called_once_with()
+        self.assertEqual(services, dict(desk=True, screening=False, holdings=False, risk=False))
+        self.assertTrue(report["rows"][0]["readable"])
+        self.assertEqual(report["preview"], dict(build="unknown", browser="snapshotFailed"))
+        self.assertNotIn("private detail", json.dumps(report))
+
     def test_interrupted_audit_is_not_an_empty_pass_and_still_runs_other_checks(self):
         from scripts.audit_investment import audit_once
 

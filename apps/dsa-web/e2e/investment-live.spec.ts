@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { inspectPreview } from './check-preview.mjs';
 
 // Opt in only against a local preview with an existing quality_value run.
 const origin = process.env.DSA_INVESTMENT_PREVIEW;
@@ -12,6 +13,32 @@ test.use({
 // Keep the workstation's personal values out of test contexts, including failure artifacts.
 test.beforeEach(async ({page}) => {
   await page.route('**/portfolio/local-baseline', route => route.fulfill({status:204}));
+});
+
+test('preview probe verifies both rendered pages and separates missing or rejected snapshots',async ({page})=>{
+  test.setTimeout(60000);
+  const url=new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  expect(await inspectPreview(page,'https://example.org')).toBe('failed');
+  const calls:string[]=[];
+  page.on('request',req=>{
+    if(req.method()!=='GET'||req.url().includes('scenario-prices')) calls.push(req.method());
+  });
+  expect(await inspectPreview(page,url.origin)).toBe('unconfigured');
+  let mode='matched';
+  await page.route('**/portfolio/local-baseline',route=>{
+    if(mode==='unavailable') return route.fulfill({status:503});
+    if(mode==='missing' && page.url().endsWith('/portfolio')) return route.fulfill({status:204});
+    return route.fulfill({status:200,headers:{'Cache-Control':'private, no-store'},json:{
+      positions:[{type:'fund',code:'111111',value:210},{type:'fund',code:'222222',value:115.25},
+        {type:'stock',code:'600010',value:75}],cash:50,total_savings:mode==='invalid'?50:450.25,
+      additional_investment_loss_tolerance:30,
+    }});
+  });
+  expect(await inspectPreview(page,url.origin)).toBe('passed');
+  for(mode of ['missing','unavailable','invalid'])
+    expect(await inspectPreview(page,url.origin),mode).toBe('snapshotFailed');
+  expect(calls).toEqual([]);
 });
 
 test('local baseline populates both pages and deep links without account writes', async ({page}) => {
@@ -1007,6 +1034,7 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
       generated_at:day + 'T17:00:00+08:00', backfilled:false}));
     await route.fulfill({json:{
       checked_at:new Date().toISOString(), start:day, status:'failed', services:{desk:true},
+      preview:interrupted ? {build:'different',browser:'snapshotFailed'} : {build:'current',browser:'passed'},
       tests:{web:true}, interrupted, invalid_ids:interrupted ? [] : [24],
       rows:interrupted ? [] : [{date:day, id:23, count:2, verified:true, readable:false, backfilled:false, versions}],
       exclusions:interrupted ? [] : [{id:24, date:'2025-06-07', reason:'outside', match:day}],
@@ -1021,6 +1049,7 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   const toggle = page.getByRole('button',{name:/近两周复盘/});
   await toggle.click();
   await expect(page.getByText(/交易日覆盖 1\/1/)).toBeVisible();
+  await expect(page.getByText(/部署版本与本机前端源码一致.*均已显示填报快照/)).toBeVisible();
   await expect(page.getByText(/四个指数点位.*2025-06-06/)).toBeVisible();
   await page.getByRole('button',{name:/#24.*已排除/}).click();
   await expect(page.getByText(/已排除，未计入/)).toBeVisible();
@@ -1032,6 +1061,8 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   interrupted = true;
   await toggle.click();
   await expect(page.getByText(/复盘核对中断/)).toBeVisible();
+  await expect(page.getByText(/前端源码不一致.*快照读取或展示校验失败/)).toBeVisible();
+  await expect(page.getByText(/均已显示填报快照/)).toHaveCount(0);
   await expect(page.getByText(/交易日覆盖|示例正文|五日方向相符/)).toHaveCount(0);
   await expect(page.getByText(/本机服务.*desk/)).toBeVisible();
 });

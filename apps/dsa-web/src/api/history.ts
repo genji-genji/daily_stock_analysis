@@ -31,6 +31,10 @@ export type ReplayCounts = {
 };
 
 export type ReviewAudit = {
+  preview?: {
+    build:'current'|'different'|'unknown';
+    browser:'passed'|'snapshotFailed'|'failed'|'unconfigured'|'unavailable'|'skipped';
+  };
   indexReplay?: {status:'unavailable'} | {status:'mismatch'; dates:string[]} | {
     status:'available'; source:string; checked:number; first:string; last:string; through:string;
     total:ReplayCounts; years:(ReplayCounts & {year:string})[]; phases:(ReplayCounts & {start:string})[];
