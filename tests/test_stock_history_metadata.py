@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import unittest
+from datetime import datetime
 from unittest.mock import patch
 
 from fastapi import FastAPI
@@ -39,6 +40,40 @@ def _create_stocks_client() -> TestClient:
 
 
 class TestStockHistoryMetadata(unittest.TestCase):
+
+    @patch.object(StockService, "get_history_data")
+    @patch("src.services.market_sentiment.get_market_now")
+    @patch("src.services.market_sentiment.get_trading_dates")
+    def test_expected_session_at_request_start_preserves_raw_bars(self, calendar, now, fetch):
+        client = _create_stocks_client()
+        calendar.return_value = pd.DatetimeIndex(["2025-01-03"])
+        now.return_value = datetime(2025, 1, 6, 14, 59)
+
+        def cross_close(**kwargs):
+            now.return_value = datetime(2025, 1, 6, 15)
+            return {"data": [{"date": "2025-01-06", "open": 10, "high": 13, "low": 9, "close": 12}]}
+
+        fetch.side_effect = cross_close
+        first = client.get("/api/v1/stocks/sh000300/history").json()
+        self.assertEqual(calendar.call_args.args[-1].isoformat(), "2025-01-05")
+        self.assertEqual(first["expected_close_date"], "2025-01-03")
+        self.assertEqual(first["data"][0]["date"], "2025-01-06")
+        calendar.return_value = pd.DatetimeIndex(["2025-01-03", "2025-01-06"])
+        for code in ("000001", "sz399006"):
+            result = client.get(f"/api/v1/stocks/{code}/history").json()
+            self.assertEqual(result["expected_close_date"], "2025-01-06")
+            self.assertEqual(calendar.call_args.args[-1].isoformat(), "2025-01-06")
+
+    @patch.object(StockService, "get_history_data", return_value={"data": []})
+    @patch("src.services.market_sentiment.get_trading_dates", return_value=None)
+    def test_missing_calendar_and_foreign_markets_have_no_expected_cn_close(self, calendar, _fetch):
+        client = _create_stocks_client()
+        for code in ("000001", "AAPL", "00700"):
+            response = client.get(f"/api/v1/stocks/{code}/history")
+            self.assertEqual(response.status_code, 200)
+            self.assertIsNone(response.json()["expected_close_date"])
+        calendar.assert_called_once()
+
     def test_efinance_close_only_sets_ohlc_synthesized_end_to_end(self) -> None:
         dates = pd.bdate_range("2026-10-01", periods=15).strftime("%Y-%m-%d").tolist()
         raw_df = pd.DataFrame(

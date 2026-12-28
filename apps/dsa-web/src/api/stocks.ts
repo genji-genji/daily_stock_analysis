@@ -32,6 +32,7 @@ export type StockHistoryResponse = {
   stockName?: string | null;
   period: string;
   data: StockKLineItem[];
+  expectedCloseDate?: string | null;
   dataSource?: string | null;
   priceAdjustment?: 'forward' | 'backward' | 'unadjusted' | 'unknown' | null;
   ohlcSynthesized?: boolean | null;

@@ -43,6 +43,7 @@ from src.services.import_parser import (
     parse_import_from_text,
 )
 from src.services.stock_service import StockService
+from src.services.market_sentiment import SentimentCalendarUnavailable, latest_closed_session
 from src.services.stock_profile_service import InvalidStockProfileCode, StockProfileService
 from src.services.run_diagnostics import sanitize_diagnostic_text
 from src.services.stock_list_parser import ParseStatus, parse_analysis_target
@@ -541,6 +542,13 @@ def get_stock_history(
         StockHistoryResponse: 历史行情数据
     """
     try:
+        # Capture the cutoff before fetching bars. A request can span the closing bell.
+        expected_close_date = None
+        if period == "daily" and re.fullmatch(r"(?:sh|sz|bj)?[0-9]{6}", stock_code, re.IGNORECASE):
+            try:
+                expected_close_date = latest_closed_session().isoformat()
+            except SentimentCalendarUnavailable:
+                pass
         service = StockService()
         
         # 使用 def 而非 async def，FastAPI 自动在线程池中执行
@@ -570,6 +578,7 @@ def get_stock_history(
             stock_name=result.get("stock_name"),
             period=period,
             data=data,
+            expected_close_date=expected_close_date,
             data_source=result.get("data_source"),
             price_adjustment=result.get("price_adjustment"),
             ohlc_synthesized=result.get("ohlc_synthesized"),

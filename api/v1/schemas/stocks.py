@@ -103,6 +103,9 @@ class StockHistoryResponse(BaseModel):
     stock_name: Optional[str] = Field(None, description="股票名称")
     period: str = Field(..., description="K 线周期")
     data: List[KLineData] = Field(default_factory=list, description="K 线数据列表")
+    expected_close_date: Optional[str] = Field(
+        None, description="请求开始时应已收盘的最近 A 股交易日，日历无法确认时为空"
+    )
     data_source: Optional[str] = Field(None, description="行情来源")
     price_adjustment: Optional[Literal["forward", "backward", "unadjusted", "unknown"]] = Field(
         None,

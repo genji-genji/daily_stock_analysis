@@ -20,7 +20,7 @@ import NoticeReview from '../components/NoticeReview';
 import { FinancialReadout } from '../components/StockValuation';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
-import { trendOf } from '../utils/investment';
+import { dailyNotice, dailyReview } from '../utils/investment';
 import { formatSignedPct } from '../utils/portfolioFormat';
 
 function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
@@ -38,7 +38,12 @@ function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
 const snapshot = (key: string) => portfolioApi.getSnapshot({ includeRealtime: key.startsWith("live:") });
 const risk = (key: string) => portfolioApi.getRisk({ includeRealtime: key.startsWith("live:") });
 const evidence = (key: string) => stocksApi.getEvidence(key.split(':')[0]);
-const history = (key: string) => stocksApi.getHistory(key.split(':')[0], 120);
+async function history(key: string) {
+  const code = key.split(':')[0];
+  const result = await stocksApi.getHistory(code, 120);
+  if (result.stockCode !== code || result.period !== 'daily') throw new Error('Unexpected daily series');
+  return result;
+}
 async function candidates(key: string) {
   const [strategy, mode] = key.split(':');
   if (mode === 'run') {
@@ -124,7 +129,9 @@ export default function InvestmentPage() {
   const [request, setRequest] = useState('');
   const facts = useRead(evidence, request);
   const data = facts?.value;
-  const signals = chart?.value && trendOf(chart.value.data);
+  const daily = chart?.value && dailyReview(chart.value, today);
+  const signals = daily?.signal;
+  const barNotice = daily && dailyNotice(daily,t);
   const strategy = query.split(':')[0];
   const portfolio = account?.value;
   const snapshotOnly = !!review && isEmptyLedger(portfolio);
@@ -364,20 +371,19 @@ export default function InvestmentPage() {
           <><div id="trend-result" className={row + ' scroll-mt-20'}><strong>{symbol} {chart?.value?.stockName}</strong>
           {/^\d{6}$/.test(symbol) && <button className={btn} onClick={toggle}>{watch.includes(symbol) ?
             t('移出自选','Remove') : t('加入自选','Watch')}</button>}</div>
+          {barNotice && <p role={daily?.current ? 'status' : 'alert'} className="my-2 rounded-lg bg-amber-500/10 p-2">{barNotice}</p>}
           {!chart ? loading : chart.failed ? failure : !signals ? t('需要至少60根有效且日期唯一的日线。','Need at least 60 distinct daily closes.') :
             <><p className={muted}>{signals.date} · {chart.value?.priceAdjustment === 'forward' ? t('前复权','Forward adjusted') :
               chart.value?.priceAdjustment === 'backward' ? t('后复权','Backward adjusted') :
               chart.value?.priceAdjustment === 'unadjusted' ? t('不复权','Unadjusted') : t('复权口径未知','Adjustment unknown')}</p>
-            {Math.abs(Date.parse(today) - Date.parse(signals.date)) > 3 * 86400000 &&
-              <p role="alert" className="my-2 rounded-lg bg-amber-500/10 p-2">{t('行情日期相差超过 3 个自然日，请检查休市、停牌或数据延迟。','Quote date differs by over 3 calendar days. Check holidays, suspensions or delays.')}</p>}
-            <div className="mt-2 text-xl">{signals.state === 'rising' ? t('均线多头排列','Uptrend') :
-              signals.state === 'falling' ? t('均线空头排列','Downtrend') : t('均线分化','Mixed trend')}</div>
+            {daily.current && <div className="mt-2 text-xl">{signals.state === 'rising' ? t('均线多头排列','Uptrend') :
+              signals.state === 'falling' ? t('均线空头排列','Downtrend') : t('均线分化','Mixed trend')}</div>}
             <svg role="img" aria-label={t('收盘价走势','Closing prices')} viewBox="0 0 500 114" className="my-3 w-full text-teal-500">
               <polyline points={signals.line} fill="none" stroke="currentColor" strokeWidth="2.5"/></svg>
             <p className="tabular-nums">{t('收盘','Close')} {signals.close.toFixed(2)} · MA20 {signals.ma20.toFixed(2)} · MA60 {signals.ma60.toFixed(2)}</p>
             <p>{t('距60日收盘高点','From 60-day high')} {formatSignedPct(signals.fromPeak)}</p>
             <p className={muted}>{t('按收盘价、20日线、60日线的相对顺序分类。请核对行情日期，趋势不代表未来收益。','Based on close, MA20 and MA60 ordering. Check the date. Trends do not predict returns.')}</p></>}
-          {chart?.value && <CandleLesson key={chart.key} history={chart.value} />}
+          {chart && daily && !daily.invalid && <CandleLesson key={chart.key} history={daily.history} />}
           </>}
         {/^(?:60[0135]|688|00[0123]|30[01])[0-9]{3}$/.test(symbol) &&
           <div className="mt-4 space-y-3 border-t border-border pt-4">
@@ -424,7 +430,7 @@ export default function InvestmentPage() {
           <span>{n.due <= today && t('待复核 · ','Due · ')}{n.due}</span></button>)}
       </section>
       <section id="journal" className={card + ' scroll-mt-20 md:col-span-2'}>
-        <DecisionJournal note={current} history={chart?.value} onPick={pick} />
+        <DecisionJournal note={current} history={daily?.history} onPick={pick} />
       </section>
     </div>
     </div>

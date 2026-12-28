@@ -6,7 +6,7 @@ import NoticeReview from '../../components/NoticeReview';
 import PracticeTrend from '../../components/PracticeTrend';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
-import { trendOf } from '../../utils/investment';
+import { dailyReview, trendOf } from '../../utils/investment';
 
 const bars = Array.from({length:60}, (_,i) => ({
   date: new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
@@ -26,7 +26,7 @@ vi.mock('../../api/stocks', () => ({stocksApi:{
   getEvidence: async () => ({code:'000001',source:'BaoStock',asOf:'2026-05-01',missing:[],
     valuation:{date:'2026-04-30',pe:9,percentile:0,observations:250,pb:1.13,pbPercentile:0.73,pbObservations:231},
     reports:[{reportDate:'2025-12-31',announceDate:'2026-03-01',roe:.13,netProfit:2e8,cashRatio:null}]}),
-  getHistory: async () => ({data: bars})}}));
+  getHistory: async (stockCode:string) => ({stockCode, period:'daily', expectedCloseDate:bars[59].date, data:bars})}}));
 
 it('rejects short, duplicate and invalid series and sorts daily data', () => {
   expect(trendOf([...bars.slice(1),{...bars[0],date:'2025-02-30'}])).toBeNull();
@@ -104,7 +104,8 @@ it('checks only the requested watchlist batch and isolates unavailable or old qu
   const codes = ['000001','000002','000003','000004','000005','000006'];
   localStorage.setItem('dsa.investment.watch.v1', JSON.stringify([...codes, codes[0]]));
   const history = vi.spyOn(stocksApi, 'getHistory').mockRejectedValueOnce(new Error('offline'))
-    .mockResolvedValueOnce({stockCode:'000002', period:'daily', data:[]});
+    .mockResolvedValueOnce({stockCode:'000002', period:'daily', data:[]})
+    .mockImplementation(async stockCode => ({stockCode, period:'daily', expectedCloseDate:'2025-03-03', data:bars}));
   try {
     render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
     await screen.findByText(/暂无历史/);
@@ -114,7 +115,7 @@ it('checks only the requested watchlist batch and isolates unavailable or old qu
     expect(history).toHaveBeenCalledTimes(5);
     expect(screen.getByText(/查询失败/)).toBeInTheDocument();
     expect(screen.getByText(/日线不足或异常/)).toBeInTheDocument();
-    expect(screen.getAllByText(/超过 3 个自然日/)).toHaveLength(3);
+    expect(screen.getAllByText(/日线尚未更新至 2025-03-03/)).toHaveLength(3);
     expect(screen.queryByText('均线多头排列')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('下一组'));
     expect(screen.queryByText(/查询失败/)).not.toBeInTheDocument();
@@ -144,17 +145,59 @@ it('separates pre-market reviews from closing coverage when risk is offline', as
   localStorage.clear();
 });
 
+it('uses completed sessions across holidays and rejects a late Friday close on Monday afternoon', () => {
+  const series = (last:string) => ({
+    stockCode:'000002', period:'daily', expectedCloseDate:last, data:bars.map((bar,i) => ({
+      ...bar, date:new Date(Date.parse(last)-(59-i)*86400000).toISOString().slice(0,10),
+    })),
+  });
+  const holiday = series('2025-09-30');
+  expect(dailyReview(holiday,'2025-10-08').current).toBe(true);
+  const friday = series('2025-01-03');
+  const monday = '2025-01-06';
+  const intraday = {...friday,data:[...friday.data,{...bars[0],date:monday}]};
+  expect(dailyReview(intraday,monday)).toMatchObject({
+    current:true, omitted:true, signal:{date:'2025-01-03',state:'rising',close:60},
+  });
+  expect(intraday.data).toHaveLength(61);
+  expect(dailyReview({...friday,expectedCloseDate:monday},monday).current).toBe(false);
+  expect(dailyReview({...intraday,expectedCloseDate:monday},monday).signal?.close).toBe(1);
+  expect(dailyReview({...friday,expectedCloseDate:null},monday).current).toBe(false);
+  expect(dailyReview(intraday,'2025-01-05').invalid).toBe(true);
+  expect(dailyReview({...friday,expectedCloseDate:'2024-02-30'},monday).invalid).toBe(true);
+});
+
+it('keeps stale daily prices available to study without claiming a trend or archiving a decision', async () => {
+  const note = {code:'000002',reason:'旧行情样本',invalidation:'示例',due:'2025-01-01'};
+  localStorage.setItem('dsa.investment.theses.v1', JSON.stringify([note]));
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({
+    stockCode:note.code, period:'daily', data:bars, expectedCloseDate:'2025-03-03',
+  });
+  try {
+    render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
+    fireEvent.click(screen.getByText('旧行情样本'));
+    await screen.findByText(/日线尚未更新至 2025-03-03/);
+    expect(screen.getByRole('img',{name:'收盘价走势'})).toBeVisible();
+    expect(screen.queryByText('均线多头排列')).not.toBeInTheDocument();
+    expect(screen.queryByText('留档 · 跑赢沪深300')).not.toBeInTheDocument();
+  } finally {
+    history.mockRestore();
+    localStorage.clear();
+  }
+});
+
 it('requires verified, same-day benchmark data and excludes stale or ambiguous quotes', async () => {
   const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Shanghai'}).format(new Date());
   const sample = (stockCode:string, stockName:string, offset = 0) => ({
-    stockCode, stockName, period:'daily', data:bars.map((bar,i) => ({
+    stockCode, stockName, period:'daily', expectedCloseDate:today, data:bars.map((bar,i) => ({
       ...bar, date:new Date(Date.parse(today) - (59-i+offset)*86400000).toISOString().slice(0,10),
     })),
   });
   const csi = sample('sh000300','沪深300');
   const history = vi.spyOn(stocksApi,'getHistory')
     .mockResolvedValueOnce(csi).mockResolvedValueOnce(sample('sz399006','创业板指'))
-    .mockResolvedValueOnce(csi).mockResolvedValueOnce(sample('sz399006','创业板指',1))
+    .mockResolvedValueOnce(csi).mockResolvedValueOnce({...sample('sz399006','创业板指',1),
+      expectedCloseDate:new Date(Date.parse(today)-86400000).toISOString().slice(0,10)})
     .mockResolvedValueOnce(sample('sh000300','错误名称')).mockResolvedValueOnce(sample('sz399006','创业板指',5));
   try {
     render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
@@ -166,7 +209,7 @@ it('requires verified, same-day benchmark data and excludes stale or ambiguous q
     await screen.findByText(/指数日期不同/);
     check();
     await screen.findByText(/覆盖不足.*0\/2/);
-    expect(screen.getByText('日期异常或过期')).toBeInTheDocument();
+    expect(screen.getByText(/日线尚未更新至/)).toBeInTheDocument();
   } finally {
     history.mockRestore();
   }
@@ -176,7 +219,7 @@ it('keeps timestamped benchmark decisions separate from editable notes', async (
   localStorage.clear();
   const note = {code:'600519',reason:'原始逻辑',invalidation:'盈利变化',due:'2026-01-01'};
   localStorage.setItem('dsa.investment.theses.v1', JSON.stringify([note]));
-  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({stockCode:note.code,period:'daily',data:bars});
+  const history = vi.spyOn(stocksApi,'getHistory').mockResolvedValueOnce({stockCode:note.code,period:'daily',expectedCloseDate:bars[59].date,data:bars});
   try {
     const first = render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
     fireEvent.click(screen.getByText('原始逻辑'));

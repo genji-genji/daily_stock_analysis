@@ -42,7 +42,7 @@ export default function DecisionJournal({note,history,onPick}: {
   const [rows,setRows] = useState(read);
   const [error,setError] = useState(false);
   const signal = note && history?.stockCode === note.code && history.period === 'daily' && trendOf(history.data);
-  const eligible = signal && signal.date <= day(new Date());
+  const eligible = signal && signal.date === history?.expectedCloseDate && signal.date <= day(new Date());
   const label = (view:Decision['view']) => view === 'above' ? t('跑赢沪深300','Beat CSI 300') : t('跑输沪深300','Lag CSI 300');
 
   function write(update:(latest:Decision[]) => Decision[]) {
@@ -58,8 +58,8 @@ export default function DecisionJournal({note,history,onPick}: {
 
   return <>
     <h2>{t('研究判断留档','Decision journal')} · {rows?.length ?? '—'}</h2>
-    <p className="text-sm text-secondary-text">{t('仅保存在本浏览器，删除复核记录会保留留档。按上海时间记录，日线可能滞后或尚未收盘。留档价仅供核对。',
-      'Browser only. Archives survive note deletion. Shanghai time. Daily prices may be stale or provisional and are for reference only.')}</p>
+    <p className="text-sm text-secondary-text">{t('仅保存在本浏览器，删除复核记录会保留留档。按上海时间记录，留档限查询时最近已收盘交易日。价格仅供核对。',
+      'Browser only. Archives survive note deletion. Shanghai time. Only the latest completed session at query time is eligible. Prices are for reference only.')}</p>
     {!rows ? <p role="alert">{t('留档读取异常，已停止写入','Journal unavailable. Writes disabled.')}</p> :
       !note || !eligible ? <p>{t('选择已保存记录的股票，待日线校验通过后可留档。','Choose a saved note with valid daily bars.')}</p> :
       <div className="my-3 space-y-2 rounded-lg border border-border p-3">

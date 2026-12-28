@@ -851,18 +851,25 @@ test('decision review uses Shanghai recording day and reprices costs locally', a
   expect(calls).toBe(15);
 });
 
-test('candle lesson on a mobile viewport', async ({page}) => {
+test('candle lesson and watchlist on mobile exclude the unconfirmed bar', async ({page}) => {
   const url = new URL('/investment', origin);
   expect(url.hostname).toBe('127.0.0.1');
+  await page.clock.setFixedTime(new Date('2025-03-07T05:30:00Z'));
   await page.route('**/stocks/*/history?*',route => route.fulfill({json:{
-    stock_code:'000001',period:'daily',ohlc_synthesized:false,
-    data:Array.from({length:65},(_,i)=>({date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
+    stock_code:'000001',period:'daily',expected_close_date:'2025-03-06',ohlc_synthesized:false,
+    data:Array.from({length:66},(_,i)=>({date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),
       open:8,high:10,low:7,close:i===64?9:10,volume:i===64?200:100})),
   }}));
   await page.setViewportSize({width:320,height:844});
   await page.goto(url.href);
   await page.getByPlaceholder('六位 A 股代码').fill('000001');
   await page.getByRole('button',{name:'查看趋势'}).click();
+  await expect(page.getByText('已排除当日未确认的日线')).toBeVisible();
+  await expect(page.getByRole('button',{name:'2025-03-07'})).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'2025-03-06'})).toHaveAttribute('aria-pressed','true');
+  await page.getByRole('button',{name:'加入自选'}).click();
+  await page.getByRole('button',{name:'检查自选日线'}).click();
+  await expect(page.getByRole('button',{name:/000001.*已排除.*2025-03-06.*收盘 9\.00/})).toBeVisible();
   await page.getByText('看答案与算法').click();
   await expect(page.getByText(/更低.*-10.00%/)).toBeVisible();
   await expect(page.getByText(/200 ÷ 100 ≈ 2.00×/)).toBeVisible();

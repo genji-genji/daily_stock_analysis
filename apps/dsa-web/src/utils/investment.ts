@@ -1,12 +1,15 @@
-import type { StockKLineItem } from '../api/stocks';
+import type { StockHistoryResponse, StockKLineItem } from '../api/stocks';
 import { movingAveragesAt } from './movingAverages.ts';
+
+function validDate(date: string) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date))
+    && new Date(date).toISOString().slice(0,10) === date;
+}
 
 export function trendOf(data: StockKLineItem[]) {
   const bars = [...data].sort((a, b) => a.date.localeCompare(b.date)).slice(-120);
   if (bars.length < 60 || bars.some((b, i) => !Number.isFinite(b.close) || b.close <= 0 ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(b.date) || !Number.isFinite(Date.parse(b.date)) ||
-    new Date(b.date).toISOString().slice(0,10) !== b.date ||
-    bars[i - 1]?.date === b.date)) return null;
+    !validDate(b.date) || bars[i - 1]?.date === b.date)) return null;
   const closes = bars.map(b => b.close);
   const close = closes[closes.length - 1];
   const top = Math.max(...closes.slice(-60));
@@ -17,4 +20,30 @@ export function trendOf(data: StockKLineItem[]) {
     fromPeak: (close/top - 1)*100,
     line: closes.map((v,i) => [i*500/(bars.length-1), span ? 106-100*(v-low)/span : 56].join(',')).join(' '),
   };
+}
+
+// Keep the raw API response intact for callers that need intraday observations.
+export function dailyReview(history: StockHistoryResponse, today: string) {
+  const expected = history.expectedCloseDate;
+  const invalid = (expected != null && (!validDate(expected) || expected > today))
+    || history.data.some(({date}) => !validDate(date) || date > today
+      || (expected && date > expected && date !== today));
+  const bars = invalid ? [] : history.data.filter(b => b.date !== today || expected === today);
+  const signal = trendOf(bars);
+  return {
+    history: { ...history, data: bars },
+    signal,
+    invalid,
+    omitted: !invalid && bars.length < history.data.length,
+    current: !!signal && signal.date === expected,
+  };
+}
+
+export function dailyNotice(review: ReturnType<typeof dailyReview>, t: (zh:string,en:string) => string) {
+  const expected = review.history.expectedCloseDate;
+  if (review.invalid) return t('日线日期异常，请核对','Invalid daily dates. Please verify.');
+  if (!expected) return t('收盘日未核实，仅供回看','Closing session unverified. Historical view only.');
+  if (review.signal && !review.current) return t('日线尚未更新至 ','Daily bars have not reached ') + expected;
+  if (review.omitted) return t('已排除当日未确认的日线','Excluded today’s unconfirmed bar');
+  return '';
 }
