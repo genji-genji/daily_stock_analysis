@@ -6,7 +6,8 @@ import FundDeclines from './FundDeclines';
 import { ScenarioComparison } from './ScenarioComparison';
 import { startReview, type RiskReview } from '../utils/riskReview';
 import {
-  checkPortfolio, comparePortfolio, readSnapshot, type Portfolio, type Series, type Snapshot,
+  checkPortfolio, comparePortfolio, readSnapshot, scenarioAmount as money, scenarioLoss,
+  type Portfolio, type Series, type Snapshot,
 } from '../utils/portfolioScenarios';
 
 type Translate = (zh: string, en: string) => string;
@@ -15,9 +16,9 @@ export interface ScenarioStudy {r: Report; p: Portfolio}
 const button = 'rounded-lg border border-border px-3 py-2 font-medium hover:bg-teal-500/10 disabled:opacity-60';
 const input = 'mt-1 w-full min-w-0 rounded-lg border border-border bg-background px-2 py-2 text-foreground';
 const pct = (v: number) => (v * 100).toFixed(2) + '%';
-const money = (v: number | null) => v === null ? '—' : Math.round(v).toLocaleString('en-US');
 
 function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: (a: string[]) => void}) {
+  const loss = (v:number) => scenarioLoss(v,p.limit);
   const total = p.values.reduce((v, x) => v + x, p.cash);
   const target = r.minFraction;
   const [hold, next, , rebound] = r.rows;
@@ -55,7 +56,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
           ' below MA20, with MA20 below MA60, and lagging CSI 300 over 60 sessions. Larger positions magnify a given loss.')}</p>}
       {hold.breaches === 0 ? <p>{t('原仓在这些样本内没有超限。未来仍可能超限。','Hold stayed within the limit here. Future losses can exceed it.')}</p> :
         <p>{t('原仓曾超限。按输入金额次日减仓后，样本最大亏损','Holding breached the limit. With the next-close cut, the worst loss')}
-          {t('从',' went from ')} ¥{money(hold.worst)} {t('变为','to')} ¥{money(next.worst)}。
+          {t('从',' went from ')} {loss(hold.worst)} {t('变为','to')} {loss(next.worst)}。
           {next.breaches > 0 ? t('仍有超限窗口。',' Some windows still breached.') : t('样本内未超限。',' No breaches in this sample.')}</p>}
       {rebound.worst >= hold.worst && hold.breaches > 0 &&
         <p>{t('等反弹未改善样本最差结果。如果参考线很重要，需考虑未触发时怎么办。',
@@ -69,14 +70,16 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
         'Complete windows with both prior 60-session returns at or below today’s')} {r.asSevere}</p>
     <h3 className="font-semibold">{t('60 个交易日内相对起点的最大亏损', 'Largest loss from each start over 60 sessions')}</h3>
     <p>{t('每个起点都用输入市值重新建仓。下表单位为元，超限指期间任一收盘亏损超过',
-      'Every window starts at the entered values. Breach means a closing loss exceeding')} ¥{money(p.limit)}。</p>
+      'Every window starts at the entered values. Breach means a closing loss exceeding')} ¥{money(p.limit)}。
+      {t('先判断是否超限，再四舍五入到分。显示金额与参考线相同但实际超限时，金额前标注「>」。',
+        'Breaches are checked before rounding to cents. A “>” marks losses above the limit that round to the same amount.')}</p>
     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
       {r.rows.map(row => <div key={row.mode} className="space-y-1 rounded-xl border border-border p-3">
         <h4 className="font-semibold">{modes[row.mode]}</h4>
-        <p className="text-xl font-semibold">¥{money(row.worst)}</p>
+        <p className="text-xl font-semibold">{loss(row.worst)}</p>
         <p className="text-xs text-muted-foreground">{t('最差窗口起点','Worst start')} {row.worstStart || '—'}</p>
         <p>{t('超限窗口','Breaches')} {row.breaches}/{r.windows}</p>
-        <p>{t('最近窗口最大亏损','Latest max loss')} {money(row.recentLoss)}</p>
+        <p>{t('最近窗口最大亏损','Latest max loss')} {loss(row.recentLoss)}</p>
         <p>{t('最近窗口期末损益','Latest final P/L')} {money(row.recentEnd)}</p>
         <p>{t('上涨时平均少赚','Mean upside missed')} {money(row.missedUpside)}</p>
         <p>{t('下跌时平均少亏','Mean downside saved')} {money(row.savedDownside)}</p>
@@ -90,7 +93,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
       {r.years.map(y => <div key={y.year} className="rounded-xl border border-border p-3">
         <h4 className="font-semibold">{y.year}</h4>
         {r.rows.map((row, k) => <p key={row.mode}>{modes[row.mode]} · {y.breaches[k]}/{y.windows}
-          {' · '}¥{money(y.worst[k])}</p>)}
+          {' · '}{loss(y.worst[k])}</p>)}
       </div>)}
     </div>
     <div className="space-y-2 rounded-xl bg-teal-500/10 p-3">
@@ -120,7 +123,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
         <p>{t('只用前 300 日算到','First 300 sessions through')} {r.validation.through}
           {t('，当时所需比例为 ',' gave ')}{pct(r.validation.fraction)}。
           {t('冻结这个比例，后 300 日最大亏损','Applied unchanged to the last 300 sessions, worst loss')}
-          {' '}¥{money(r.validation.worst)} · {t('超限窗口','Breaches')} {r.validation.breaches}/{r.validation.windows}</p>}
+          {' '}{loss(r.validation.worst)} · {t('超限窗口','Breaches')} {r.validation.breaches}/{r.validation.windows}</p>}
     </div>
     <p className="text-xs text-muted-foreground">{t('持有到期的损益按分比较。盈利时计算平均少赚，亏损时计算平均少亏，持平不计入两组。盈利 / 亏损 / 持平窗口',
       'Mean differences vs hold, grouped by final hold P/L rounded to cents. Ties excluded from both means. Positive / negative / flat windows')}

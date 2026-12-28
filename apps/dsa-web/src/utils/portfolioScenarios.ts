@@ -116,7 +116,24 @@ type MatchedWindow = {
 };
 
 const lossEpsilon = 1e-7;
-const pnlCents = (pnl: number) => Math.sign(pnl) * Math.round(Math.abs(pnl) * 100);
+const exceeded = (loss:number, limit:number) => loss > limit + lossEpsilon;
+
+// Return ratios can put a half-cent just below the midpoint for one sign.
+// Allow 1e-9 CNY of numerical noise and round both signs away from zero at ties.
+function pnlCents(pnl:number) {
+  const cents = Math.round((Math.abs(pnl) + 1e-9) * 100);
+  return cents === 0 ? 0 : Math.sign(pnl) * cents;
+}
+
+const currency = new Intl.NumberFormat('en-US',{minimumFractionDigits:2, maximumFractionDigits:2});
+export function scenarioAmount(value:number|null) {
+  return value === null ? '—' : currency.format(pnlCents(value)/100);
+}
+
+export function scenarioLoss(loss:number, limit:number) {
+  const hiddenBreach = exceeded(loss,limit) && pnlCents(loss) === pnlCents(limit);
+  return (hiddenBreach ? '> ¥' : '¥') + scenarioAmount(loss);
+}
 
 // Each close gives a linear constraint on the two starting amounts sold at day one.
 // An early breach or a fee can make a larger sale worse. Verify the actual amounts.
@@ -277,7 +294,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
         if (start >= split && validation.fraction !== null) {
           validation.windows++;
           validation.worst = Math.max(validation.worst, validationLoss);
-          if (validationLoss > p.limit + lossEpsilon) validation.breaches++;
+          if (exceeded(validationLoss,p.limit)) validation.breaches++;
         }
         holdCents = endCents;
         if (holdCents > 0) up++;
@@ -289,7 +306,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
       }
       if (holdCents > 0) row.missedUpside += (holdCents - endCents) / 100;
       if (holdCents < 0) row.savedDownside += (endCents - holdCents) / 100;
-      const breached = loss > p.limit + lossEpsilon;
+      const breached = exceeded(loss,p.limit);
       match?.outcomes.push({mode: row.mode, loss, pnl, breached});
       if (similar && !match && row.mode === 'hold') {
         overlapping++;

@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
+import { scenarioAmount } from '../utils/portfolioScenarios';
 import type { ScenarioStudy } from './PortfolioScenarios';
 
-const money = (v:number) => '¥' + v.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const money = (v:number) => '¥' + scenarioAmount(v);
 const pct = (v:number) => (100*v).toFixed(v && Math.abs(v)<0.00005 ? 5 : 2)+'%';
 
 export default function FundDeclines({study,brief}:{study:ScenarioStudy; brief?:'pre'|'post'}) {

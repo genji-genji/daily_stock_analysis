@@ -293,6 +293,19 @@ test('cent presets pass a full replay or are withheld when nearby amounts cannot
   await expect(panel.getByLabel('基金二试减金额')).toHaveValue('100.01');
   await run.click();
   await expect(panel.getByText('次日减仓',{exact:true}).locator('..')).toContainText('超限窗口 0/540');
+  await expect(panel.getByText(/输入总额 ¥810\.01/)).toBeVisible();
+  const hold=panel.getByText('继续持有',{exact:true}).locator('..');
+  await panel.getByLabel('亏损参考线（元）').fill('25');
+  await run.click();
+  // Unrounded loss is 25.0003. It breaches 25.00 even though it displays as 25.00.
+  await expect(hold).toContainText('最近窗口最大亏损 > ¥25.00');
+  await expect(hold).toContainText('超限窗口 1/540');
+  await panel.getByLabel('亏损参考线（元）').fill('25.01');
+  await run.click();
+  await expect(hold).toContainText('最近窗口最大亏损 ¥25.00');
+  await expect(hold).toContainText('超限窗口 0/540');
+  await expect(panel.getByText(/超限指期间任一收盘亏损超过 ¥25\.01/)).toBeVisible();
+  await panel.getByLabel('亏损参考线（元）').fill('20');
   tight = true;
   await panel.getByLabel('沪深股票市值').fill('100');
   await run.click();

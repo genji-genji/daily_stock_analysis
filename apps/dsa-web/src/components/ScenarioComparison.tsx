@@ -1,9 +1,7 @@
 import { useState } from 'react';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { summarizeMatches } from '../utils/portfolioScenarios';
+import { scenarioAmount as money, scenarioLoss, summarizeMatches } from '../utils/portfolioScenarios';
 import type { ScenarioStudy } from './PortfolioScenarios';
-
-const money = (v:number) => v.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
 
 export function ScenarioComparison({study, brief}: {study:ScenarioStudy; brief?:'pre'|'post'}) {
   const {language} = useUiLanguage();
@@ -75,10 +73,10 @@ export function ScenarioComparison({study, brief}: {study:ScenarioStudy; brief?:
           {rows.map((row,k) => <div key={row.mode} className="rounded-lg border border-border p-2">
             <h5 className="font-semibold">{modes[row.mode]}</h5>
             <p>{t('样本超限','Breaches')} {row.breaches}/{sample.length}</p>
-            <p>{t('样本最大亏损','Worst loss')} ¥{money(row.worst)}</p>
+            <p>{t('样本最大亏损','Worst loss')} {scenarioLoss(row.worst,p.limit)}</p>
             {k !== 0 && <p>{t('期末高于 / 低于持有','Ended above / below hold')} {row.ahead} / {row.behind}</p>}
             <div className="mt-2 border-t border-border pt-1">
-              <p>{t('所选段最大亏损','Selected loss')} ¥{money(selected.outcomes[k].loss)}</p>
+              <p>{t('所选段最大亏损','Selected loss')} {scenarioLoss(selected.outcomes[k].loss,p.limit)}</p>
               <p>{t('所选段期末损益','Selected final P/L')} ¥{money(selected.outcomes[k].pnl)}</p>
             </div>
           </div>)}

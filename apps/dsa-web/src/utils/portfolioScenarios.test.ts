@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { comparePortfolio, readSnapshot, summarizeMatches, type Series } from './portfolioScenarios';
+import { comparePortfolio, readSnapshot, scenarioAmount, scenarioLoss, summarizeMatches, type Series } from './portfolioScenarios';
 
 const portfolio = {codes: ['111111', '222222', '600001'], values: [100, 200, 300], cash: 100, limit: 20};
 
@@ -111,6 +111,38 @@ it('withholds a preset when opposite constraints require a fraction of one cent'
   expect(r.trialCuts).toBeNull();
   for (const amount of [50,50.01]) {
     expect(comparePortfolio(p,data,[amount,100],.05,0).rows[1].breaches).toBe(1);
+  }
+});
+
+it('rounds half-cent NAV moves symmetrically across the display, all windows and matched samples', () => {
+  for (const sign of [-1,1]) {
+    const data = series(180);
+    data[0].prices.fill(2);
+    data[0].prices[119] = 2 + sign * 0.0001;
+    const r = comparePortfolio(portfolio,data,[100,0],.05,0);
+    // Only the first eligible matched window ends on the changed NAV.
+    const sample = r.comparison.matches;
+    expect(sample).toHaveLength(1);
+    expect(scenarioAmount(sample[0].outcomes[0].pnl)).toBe(sign<0 ? '-0.01' : '0.01');
+    expect(summarizeMatches(sample)[0].positive).toBe(sign>0 ? 1 : 0);
+    expect(summarizeMatches(sample)[1]).toMatchObject({ahead:sign<0 ? 1 : 0, behind:sign>0 ? 1 : 0});
+    expect(sign<0 ? r.down : r.up).toBe(1);
+  }
+  expect(scenarioAmount(-0.0049999)).toBe('0.00');
+  expect(scenarioAmount(0.0049999)).toBe('0.00');
+  expect(scenarioAmount(null)).toBe('—');
+});
+
+it('identifies breaches before rounding losses for display', () => {
+  const data = series();
+  const p = {...portfolio,limit:20.01};
+  for (const [price,breaches,label] of [
+    [79.99,0,'¥20.01'], [79.989,1,'> ¥20.01'], [79.98,1,'¥20.02'],
+  ] as const) {
+    data[0].prices[60]=price;
+    const hold = comparePortfolio(p,data,[0,0],.05,0).rows[0];
+    expect(hold.breaches).toBe(breaches);
+    expect(scenarioLoss(hold.worst,p.limit)).toBe(label);
   }
 });
 
