@@ -106,9 +106,11 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
   const codes = origin ? origin.codes.slice(0,2) : manual;
   const [busy,setBusy] = useState(false);
   const [checkingNav,setCheckingNav] = useState(false);
-  const [nav,setNav] = useState<(NavReview|null)[]>();
+  const [navResult,setNav] = useState<(NavReview|null)[]>();
+  const previous = navResult?.find(d => d && d.checkedDay !== today);
+  const nav = previous ? undefined : navResult;
   const available = nav?.filter((v): v is NavReview => v !== null);
-  const updates = available?.filter(d => d.afterClose && d.checkedDay === today);
+  const updates = available?.filter(d => d.afterClose);
   const sameEnd = available?.length === 2 && available[0].last === available[1].last;
   const [data,setData] = useState<(FundDisclosure|null)[]>();
   const valid = codes.every(c => /^\d{6}$/.test(c)) && codes[0] !== codes[1];
@@ -196,6 +198,11 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
           'CSI 300 is a market reference. Current benchmarks and management can differ from those applicable in past periods.')}</p>
       </>}
     </details>
+    {previous && <p role="status" className="rounded-xl border border-border p-3">
+      {t('净值查询于','NAVs requested on')} {previous.checkedDay}。
+      {t('上海日期已变。请在基金披露对照中重新点击「查看净值回撤」，复核截止日和净值记录。',
+        'The Shanghai date changed. Select “Check NAV drawdowns” in Fund disclosures again to verify dates and NAVs.')}
+    </p>}
     {!!updates?.length && <AfterCloseNav rows={updates} today={today} t={t}/>}
     {brief && !!available?.length && <div className="space-y-1 rounded-xl bg-teal-500/10 p-3">
       <h4 className="font-semibold">{t('净值复核 · 各自近 60 个交易日','NAV review · Last 60 sessions per fund')}</h4>

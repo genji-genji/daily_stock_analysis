@@ -360,7 +360,7 @@ test('fund declines use aligned days, separate contrary examples and reset with 
     const summary=brief.getByRole('region',{name:'两只基金同跌的日子'});
     await expect(summary).toContainText(dates[598]+' · 指数涨，两只同跌');
     await expect(summary).toContainText(dates[597]+' · 指数跌，至少一只未跌');
-    await expect(summary).toContainText(name==='盘前简报'?'盘前对照最新披露':'盘后等两只正式净值');
+    await expect(summary).toContainText(name==='盘前简报'?'盘前对照最新披露':'当日单列的净值未计入同跌统计');
     await expect(summary.getByLabel('选择交易日')).toHaveCount(0);
   }
   expect(await risk.innerText()).toBe(before);
@@ -420,7 +420,7 @@ test('matching market conditions separate the lookback and compare four paths on
   await brief.getByText('盘前简报',{exact:true}).click();
   await expect(brief.getByText(/盘前核对模拟市值/)).toBeVisible();
   await brief.getByText('盘后简报',{exact:true}).click();
-  await expect(brief.getByText(/盘后等正式净值更新/)).toBeVisible();
+  await expect(brief.getByText(/盘后单列净值不参与本次模拟/)).toBeVisible();
   expect(calls).toBe(4);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await panel.getByLabel('基金一试减金额').fill('10');
@@ -649,6 +649,88 @@ test('published and delayed NAVs stay separate from prior drawdowns and never tu
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await box.getByLabel('第二只公开基金').fill('333333');
   await expect(box.getByText(/盘后单位净值|有分红等标记|与基金公司披露核对/)).toHaveCount(0);
+});
+
+test('Shanghai midnight keeps local risk inputs but requires fresh NAVs and a new scenario request',async ({page})=>{
+  const url = new URL('/investment#scenarios',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.setViewportSize({width:320,height:844});
+  await page.clock.install({time:new Date('2025-03-06T15:58:00Z')});
+  const snapshot = {positions:[
+    {type:'fund',code:'111111',value:400},{type:'fund',code:'222222',value:300},
+    {type:'stock',code:'600001',value:500},
+  ],cash:120,additional_investment_loss_tolerance:100};
+  await page.route('**/portfolio/local-baseline',route=>route.fulfill({json:snapshot}));
+  let calls=0;
+  let day=5;
+  const gate:{pending?:Promise<void>}={};
+  await page.route('**/scenario-prices?*',async route=>{
+    const address = new URL(route.request().url());
+    const kind=address.searchParams.get('kind');
+    const code=address.pathname.split('/').at(-2);
+    calls++;
+    if (gate.pending) await gate.pending;
+    const dates=Array.from({length:600},(_,i)=>new Date(Date.UTC(2025,2,day-599+i)).toISOString().slice(0,10));
+    const point={date:'2025-03-06',checked:'2025-03-06T23:50:00+08:00',status:'observed',value:1.05};
+    return route.fulfill({json:{kind,code,name:'示例'+code,source:'fixture',dates,prices:dates.map(()=>1),
+      nav_check:kind==='fund'&&day===5 ? point : null}});
+  });
+  await page.goto(url.href);
+  const panel=page.locator('#scenarios');
+  const brief=page.getByRole('region',{name:'站内简报'});
+  const funds=brief.locator('#funds');
+  const run=panel.getByRole('button',{name:'比较四种方案'});
+  const nav=funds.getByRole('button',{name:'查看净值回撤'});
+  const simulation=page.getByRole('region',{name:'相同均线排列下的持仓模拟'});
+  await panel.getByLabel('基金一试减金额').fill('36');
+  await run.click();
+  await brief.getByText('盘后简报',{exact:true}).click();
+  await funds.locator('summary').first().click();
+  await nav.click();
+  await expect(simulation).toHaveCount(2);
+  await expect(brief.getByText(/净值复核 · 各自近 60/)).toBeVisible();
+  await expect(brief.getByText(/盘后单位净值 · 2025-03-06/)).toBeVisible();
+  await page.clock.fastForward('03:00');
+  await expect(brief.getByText(/2025-03-07 · 上海时间/)).toBeVisible();
+  await expect(simulation).toHaveCount(0);
+  await expect(page.getByRole('region',{name:'两只基金同跌的日子'})).toHaveCount(0);
+  await expect(brief.getByText(/净值复核 · 各自近 60|盘后单位净值/)).toHaveCount(0);
+  await expect(page.getByText(/压力测试查询于 2025-03-06/)).toBeVisible();
+  await expect(brief.getByText(/净值查询于 2025-03-06/)).toBeVisible();
+  await expect(panel.getByLabel('基金一试减金额')).toHaveValue('36');
+  await expect(panel.getByLabel('基金一市值')).toHaveValue('400');
+  await expect(panel.locator('#risk-review')).toBeVisible();
+  expect(calls).toBe(6);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  day=6;
+  await nav.click();
+  await expect(funds.getByText('fixture · 2025-01-05 — 2025-03-06',{exact:true})).toHaveCount(2);
+  await expect(brief.getByText(/净值查询于/)).toHaveCount(0);
+  await expect(brief.getByText(/净值复核 · 各自近 60/)).toBeVisible();
+  await expect(simulation).toHaveCount(0);
+  await brief.getByText('盘前简报',{exact:true}).click();
+  await run.click();
+  await expect(simulation).toHaveCount(2);
+  await expect(brief.getByText(/相同均线排列下的持仓模拟 · 2025-03-06/)).toBeVisible();
+  await expect(page.getByText(/压力测试查询于/)).toHaveCount(0);
+  expect(calls).toBe(12);
+
+  // Cross midnight within the request timeout while both responses are pending.
+  await page.clock.pauseAt(new Date('2025-03-07T15:59:55Z'));
+  let release!:()=>void;
+  gate.pending=new Promise<void>(resolve=>{release=resolve;});
+  await run.click();
+  await nav.click();
+  try {
+    await expect.poll(()=>calls).toBe(18);
+    await page.clock.fastForward(10000);
+    await expect(brief.getByText(/2025-03-08 · 上海时间/)).toBeVisible();
+  } finally { release(); }
+  await expect(page.getByText(/压力测试查询于 2025-03-07/)).toBeVisible();
+  await expect(brief.getByText(/净值查询于 2025-03-07/)).toBeVisible();
+  await expect(brief.getByText(/净值复核 · 各自近 60/)).toHaveCount(0);
+  await expect(simulation).toHaveCount(0);
+  expect(calls).toBe(18);
 });
 
 test('fund disclosures compare only matching quarters and keep asset values local', async ({page}) => {

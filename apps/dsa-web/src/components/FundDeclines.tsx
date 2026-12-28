@@ -36,8 +36,8 @@ export default function FundDeclines({study,brief}:{study:ScenarioStudy; brief?:
       <p className="text-xs text-muted-foreground">{brief === 'pre'
         ? t('盘前对照最新披露。即使前十没有重合，两只基金仍可能同跌。样本频率不能当作今天的概率。',
           'Check fresh disclosures. Funds with distinct top holdings can still fall together. Frequencies do not predict today.')
-        : t('盘后等两只正式净值与指数日期对齐再复查。若持仓或经理变动，过去的同跌频率可能失去参考价值。',
-          'After the close, align official NAVs with the index before reviewing. Changes to holdings or managers can alter co-movement.')}</p>
+        : t('盘后核对两只基金与指数的共同截止日。当日单列的净值未计入同跌统计。若持仓或经理变动，过去的同跌频率可能失去参考价值。',
+          'Check the shared cutoff for both funds and the index. Separate same-day NAVs do not enter the counts. Changes to holdings or managers can alter co-movement.')}</p>
     </> : <>
       <p>{worst ? <>{t('同跌日中，两只基金模拟合计亏损最大','Largest simulated two-fund loss on a joint decline')}
         {' '}<strong>{money(-worst.pnl)}</strong> · {worst.date}</> :

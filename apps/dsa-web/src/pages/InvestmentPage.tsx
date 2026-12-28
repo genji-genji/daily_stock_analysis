@@ -83,7 +83,7 @@ export default function InvestmentPage() {
   const local = useLocalHoldings();
   const [manual, setManual] = useState<RiskReview | null>();
   const review = manual === undefined && local.snapshot ? startReview(local.snapshot) : manual ?? undefined;
-  const [study, setStudy] = useState<ScenarioStudy>();
+  const [simulation, setSimulation] = useState<{checkedDay:string; study:ScenarioStudy}>();
   const { hash } = useLocation();
   useEffect(() => {
     if (hash !== '#funds' && hash !== '#scenarios') return;
@@ -128,6 +128,9 @@ export default function InvestmentPage() {
     };
   }, []);
   const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date());
+  // Scenario prices exclude the request day. A response begun before midnight
+  // must not supply the new day's brief, even if it arrives after midnight.
+  const study = simulation?.checkedDay === today ? simulation.study : undefined;
   const current = notes?.find(n => n.code === symbol);
   const ordered = [...(notes ?? [])].sort((a,b) => a.due.localeCompare(b.due));
   const due = ordered.filter(n => n.due <= today);
@@ -232,7 +235,12 @@ export default function InvestmentPage() {
     <LocalHoldings source={{loading:local.loading, failed:local.failed && manual === undefined, snapshot:review?.origin}}/>
     <ReviewQuality />
     {!local.loading && <PortfolioScenarios today={today} review={review} onReview={r => setManual(r ?? null)}
-      report={study} setReport={setStudy}/>}
+      report={study} setReport={result => setSimulation(result && {checkedDay:today, study:result})}/>}
+    {simulation && !study && <p role="status" className={card + ' text-sm'}>
+      {t('压力测试查询于','Stress test requested on')} {simulation.checkedDay} · {t('行情截至','Prices through')} {simulation.study.r.last}。
+      {t('上海日期已变，试算输入已保留。请在持仓压力测试中重新比较四种方案，再查看模拟与简报。',
+        'The Shanghai date changed. Your inputs are intact. Run the four scenarios again to update the simulation and brief.')}
+    </p>}
     <section className={card} aria-label={t('站内简报','Daily brief')}>
       <div className="flex flex-wrap items-center gap-2">
         {(['pre','post'] as const).map(mode =>

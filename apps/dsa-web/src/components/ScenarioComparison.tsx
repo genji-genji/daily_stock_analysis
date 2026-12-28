@@ -49,7 +49,8 @@ export function ScenarioComparison({study, brief}: {study:ScenarioStudy; brief?:
     {brief ? <p className="text-xs text-muted-foreground">
       {t('模拟个股','Simulated stock')} {r.metrics[2].name} · {t('取自压力测试，未核实当前份额。均线排列相同，跌幅和持仓结构仍可能不同。','From the simulation. Units unverified. Drawdowns and holdings can differ even with matching averages.')}
       {brief === 'pre' ? t('盘前核对模拟市值与参考线，调仓或换基后需重算。',' Before trading, check the simulated values and limit. Recompute after position changes.')
-        : t('盘后等正式净值更新，再看三项排列是否改变。',' After the close, recheck all patterns when official NAVs update.')}
+        : t('盘后单列净值不参与本次模拟。共同截止日更新后，再看三项均线排列是否改变。',
+          ' Separate after-close NAVs are excluded. Recheck the three moving average patterns when the shared cutoff advances.')}
     </p> : <>
       <p className="text-xs text-muted-foreground">{t(
         '多头为最新值高于 MA20 且 MA20 高于 MA60，空头相反，其他为分化。两只基金与沪深 300 逐一匹配，个股只参与损益。后续 60 日须在近期观察区间开始前结束。',
