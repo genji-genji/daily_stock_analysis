@@ -1,8 +1,11 @@
 import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure, type FundSeries } from '../utils/fundComparison';
-import type { Snapshot } from '../utils/portfolioScenarios';
+import {
+  compareFunds, fundDrawdown, returnToBase, verifyDisclosure,
+  type FundDisclosure, type FundSeries, type StockExposureEstimate,
+} from '../utils/fundComparison';
+import { scenarioAmount, type Snapshot } from '../utils/portfolioScenarios';
 import { SnapshotPositions } from './LocalHoldings';
 import type { ScenarioStudy } from './PortfolioScenarios';
 
@@ -90,6 +93,53 @@ function AfterCloseNav({rows,today,t}:{rows:NavReview[];today:string;t:Translate
       '只查历史净值记录，来源可能修订。用当日净值除以上一交易日净值再减 1。单日变化不代表个人盈亏，单列数据不进入回撤和压力测试。',
       'Historical NAV entries can be revised. Divide by the prior session’s NAV and subtract 1. This change is separate from personal P/L, drawdowns and stress tests.')}</p>
   </div>;
+}
+
+function StockExposure({exposure,origin,t}:{exposure:StockExposureEstimate;origin:Snapshot;t:Translate}) {
+  const [selected,setSelected] = useState<string[]>([]);
+  const {rows,total,coverage} = exposure;
+  const amount = rows.reduce((sum,r) => selected.includes(r.code) ? sum+r.amount : sum,0);
+  const label = (row:StockExposureEstimate['rows'][number]) => row.code+' '+(row.name || origin.labels[2].name);
+  const cash = (v:number|null) => v===null ? '—' : '¥'+scenarioAmount(v);
+  const heading = t('单只股票集中度估算','Estimated single-stock exposure');
+  return <section aria-label={heading} className="space-y-2 rounded-xl border border-border bg-card p-3">
+    <h5 className="font-semibold">{heading}</h5>
+    <p>{t('直接持股与两份前十披露合计占含现金总资产','Direct shares and both top tens as a share of assets including cash')}
+      {' '}{percent(coverage)} · {t('其中占比最高','Largest identified position')} {label(rows[0])} · {percent(rows[0].share)}</p>
+    <p className="text-xs text-muted-foreground">{t(
+      '假设披露权重不变，按填报快照静态估算。前十之外也可能持有同一股票，调仓会改变排序。不要与基金市值或行业金额重复相加。',
+      'Static estimate using snapshot values and unchanged disclosed weights. Other positions and later trades can alter the ranking. Do not add these amounts to fund values or sector estimates.')}</p>
+    <details className="space-y-2">
+      <summary className="cursor-pointer underline">{t('按股票查看并组合试算','Inspect stocks and group exposures')}</summary>
+      <p>{t('同一股票按代码合并。每只基金市值乘以该股占基金净值的比例，再加直接持股。横线表示未列前十，持有情况未知。合计后才取整。',
+        'Group by stock code. Multiply each fund value by the stock’s NAV weight, then add direct holdings. A dash means outside the top ten and therefore unknown. Totals use unrounded values.')}</p>
+      <p>{t('可勾选你想一起研究的股票，例如经年报核实处于同一产业链的公司。分组仅供试算，本页不推断行业归属。',
+        'Select stocks to study together, for instance after confirming supply-chain links in annual reports. Groups are hypothetical. No sector is inferred.')}</p>
+      <div className="space-y-1 rounded-lg bg-teal-500/10 p-2" aria-live="polite">
+        <p>{t('已选股票','Selected stocks')} {selected.length}/{rows.length}
+          {selected.length>0 && <> · {cash(amount)} · {t('占总资产','Share of assets')} {percent(100*amount/total)}</>}</p>
+        {!!selected.length && <p>{t('若仅已选部分同跌 1%，静态损失约','Approximate loss if only these exposures fall 1%')}
+          {' '}{cash(amount/100)} · {t('不计入实际风险预算','Excluded from the actual risk budget')}</p>}
+      </div>
+      <button type="button" className={button} disabled={!selected.length} onClick={()=>setSelected([])}>
+        {t('清空勾选','Clear selection')}</button>
+      <ul className="max-h-96 divide-y divide-border overflow-y-auto">
+        {rows.map(row => <li key={row.code}>
+          <label className="block cursor-pointer space-y-1 py-2">
+            <span className="flex flex-wrap items-center gap-2">
+              <input type="checkbox" aria-label={label(row)} checked={selected.includes(row.code)}
+                onChange={e=>setSelected(e.target.checked ? [...selected,row.code] : selected.filter(c=>c!==row.code))}/>
+              {label(row)} <strong>{cash(row.amount)} · {percent(row.share)}</strong>
+            </span>
+            <span className="block text-xs text-muted-foreground">
+              {origin.codes[0]} {cash(row.left)} · {origin.codes[1]} {cash(row.right)}
+              {row.direct>0 && <> · {t('直接持股','Direct')} {cash(row.direct)}</>}
+            </span>
+          </label>
+        </li>)}
+      </ul>
+    </details>
+  </section>;
 }
 
 interface Props {
@@ -220,6 +270,9 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
     </div>}
     {match && data?.[0] && <div className="space-y-1 rounded-xl bg-teal-500/10 p-3 tabular-nums">
       <h4 className="font-semibold">{t('同季披露','Same-period disclosures')} · {data[0].period} · {t('前十共同股票','Shared top-ten stocks')} {match.stocks.length}</h4>
+      {origin && (match.exposure ? <StockExposure exposure={match.exposure} origin={origin} t={t}/> :
+        <p>{t('快照代码或披露权重未通过核对，暂停估算单只股票集中度。',
+          'Snapshot codes or disclosed weights could not be reconciled. Single-stock estimates withheld.')}</p>)}
       {sector ? <p>{t('共同权重最突出的行业大类','Largest shared sector')} · {sector.name}
         {' '}{percent(sector.left)} / {percent(sector.right)}</p> :
         <p>{match.sectors ? t('未见共同正权重行业','No matching positive sector weights') :

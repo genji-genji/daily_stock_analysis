@@ -764,7 +764,9 @@ test('fund disclosures compare only matching quarters and keep asset values loca
     await route.fulfill({json:{
       code, name:second ? '示例乙' : '示例甲', period:second && mode === 'different' ? '2024-06-30' : '2024-09-30',
       checked:'2024-11-15T11:30:00+08:00', total:10,
-      stocks:Array.from({length:10},(_,i)=>({code:String((second?600020:600010)+i), name:'例'+i, weight:1})),
+      stocks:Array.from({length:10},(_,i)=>second && mode==='combined' && i===0
+        ? {code:'600011',name:'新例',weight:1}
+        : {code:String((second?600020:600010)+i), name:'例'+i, weight:1}),
       profile:{benchmark:'样本比较指数', dividends:'示例分红'}, teams:null,
       industries:[{code:'X',name:'甲类',weight:second?40:65}],
     }});
@@ -773,6 +775,7 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   await page.goto(url.href);
   const box = page.getByRole('region',{name:'基金披露对照'});
   const compare = box.getByRole('button',{name:'核对两只基金'});
+  const exposure = box.getByRole('region',{name:'单只股票集中度估算'});
   await box.locator('summary').first().click();
   await box.getByLabel('第一只公开基金').fill('111111');
   await box.getByLabel('第二只公开基金').fill('222222');
@@ -780,6 +783,7 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   await compare.click();
   await expect(box.getByText(/前十共同股票 0/)).toBeVisible();
   await expect(box.getByText(/按快照市值估算/)).toHaveCount(0);
+  await expect(exposure).toHaveCount(0);
   expect(seen.sort()).toEqual(['111111','222222'].map(c => '/api/v1/stocks/' + c + '/fund-disclosure'));
   mode = 'different';
   await compare.click();
@@ -803,9 +807,21 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   await expect(page.locator('#risk-review')).toBeVisible();
   expect(seen).toHaveLength(6);
   await box.locator('summary').first().click();
+  mode='combined';
   await compare.click();
   await expect(box.getByText(/按快照市值估算.*37.50%/)).toBeVisible();
   await expect(box.getByText(/快照个股.*示例甲/)).toBeVisible();
+  await expect(exposure).toContainText('17.50% · 其中占比最高 600011 例1 / 新例 · 10.75%');
+  await exposure.locator('summary').click();
+  await expect(exposure.getByRole('checkbox')).toHaveCount(19);
+  const direct = exposure.getByRole('checkbox',{name:/600011/});
+  await expect(exposure.getByRole('listitem').first()).toContainText('111111 ¥1.20 · 222222 ¥1.80 · 直接持股 ¥40.00');
+  await direct.check();
+  await exposure.getByRole('checkbox',{name:/600021/}).check();
+  await expect(exposure).toContainText('已选股票 2/19 · ¥44.80 · 占总资产 11.20%');
+  await expect(exposure).toContainText('静态损失约 ¥0.45');
+  expect(seen).toHaveLength(8);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await page.route('**/scenario-prices?*', async route => {
     const path = new URL(route.request().url());
     const code = path.pathname.split('/').at(-2);
@@ -817,6 +833,14 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   await expect(box.getByText(/日收益相关系数.*1.000/)).toBeVisible();
   await panel.getByLabel('基金一代码').fill('333333');
   await expect(box.getByText(/日收益相关系数.*1.000/)).toHaveCount(0);
+  await expect(exposure).toContainText('已选股票 2/19 · ¥44.80');
+  await exposure.getByText('清空勾选').click();
+  await expect(exposure.getByRole('checkbox',{checked:true})).toHaveCount(0);
+  await direct.check();
+  await compare.click();
+  await exposure.locator('summary').click();
+  await expect(exposure.getByRole('checkbox',{checked:true})).toHaveCount(0);
+  await exposure.locator('summary').click();
   await box.getByText('查看前十大股票').first().click();
   await expect(box.getByText('600011 · 例1')).toBeVisible();
   await box.locator('summary').first().click();
@@ -837,8 +861,9 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await panel.getByText('清空本页快照和模拟输入').click();
   await expect(box.getByText(/按快照市值估算/)).toHaveCount(0);
+  await expect(exposure).toHaveCount(0);
   await expect(brief.getByRole('link',{name:/示例增发/})).toHaveCount(0);
-  expect(seen).toHaveLength(8);
+  expect(seen).toHaveLength(10);
 });
 
 test('mobile candidate to disclosures, local note and due review', async ({ page }) => {

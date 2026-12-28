@@ -29,6 +29,37 @@ it('matches stock codes despite name changes and sums the smaller published weig
   expect(r?.overlap).toBe(1.75);
   expect(r?.stocks).toHaveLength(2);
   expect(r?.viaFunds).toBeNull();
+  expect(r?.exposure).toBeNull();
+});
+
+it('counts the direct holding once and adds both reported amounts before computing asset shares',()=>{
+  const right = example(1);
+  right.stocks[0] = {code:'600011', name:'更名', weight:0.75};
+  right.stocks[1].weight=1.25;
+  right.industries=null;
+  const e = compareFunds(example(0),right,portfolio)!.exposure!;
+  expect(e.rows).toHaveLength(19);
+  expect(e.rows[0]).toMatchObject({code:'600011',name:'例1 / 更名',left:1.2,right:1.35,direct:40});
+  expect(e.rows[0].amount).toBeCloseTo(42.55);
+  expect(e.rows[0].share).toBeCloseTo(10.6375);
+  expect(e.rows[1]).toMatchObject({code:'600021',left:null,right:2.25,direct:0});
+  expect(e.total).toBe(400);
+  expect(e.coverage).toBeCloseTo(17.5);
+});
+
+it('keeps a direct-only stock and unknown fund positions distinct and sorts by amount',()=>{
+  const p={...portfolio,codes:['111111','222222','600999'],values:[120,180,1]};
+  const a=example(0), b=example(1);
+  const e=compareFunds(a,b,p)!.exposure!;
+  expect(e.rows).toHaveLength(21);
+  expect(e.rows[0]).toMatchObject({code:'600020',left:null,right:1.8,direct:0});
+  expect(e.rows.at(-1)).toMatchObject({code:'600999',left:null,right:null,direct:1,amount:1});
+  expect(e.coverage).toBeCloseTo(100*31/361);
+  expect(compareFunds(b,a,p)?.exposure).toBeNull();
+  a.stocks.forEach(s=>{s.weight=10;});
+  a.stocks[0].weight=10.01;
+  a.total=100;
+  expect(compareFunds(a,b,p)?.exposure).toBeNull();
 });
 
 it('refuses mismatched periods and avoids carrying unrelated snapshot weights into the result',()=>{

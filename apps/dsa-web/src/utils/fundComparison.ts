@@ -41,6 +41,27 @@ function intersection(a: FundItem[], b: FundItem[]) {
   });
 }
 
+// Only disclosed top-ten amounts are attributable. A missing row is not a zero holding.
+function stockExposure(a:FundDisclosure, b:FundDisclosure, p:Portfolio, total:number) {
+  // Rounded rows can disagree with the published total. Do not allocate
+  // more than the fund value or silently rescale reported percentages.
+  if ([a,b].some(d => d.stocks.reduce((sum,s) => sum+s.weight,0) > 100.000001)) return null;
+  const first = new Map(a.stocks.map(s => [s.code,s]));
+  const second = new Map(b.stocks.map(s => [s.code,s]));
+  const codes = new Set([...first.keys(), ...second.keys(), p.codes[2]]);
+  const rows = [...codes].map(code => {
+    const x = first.get(code), y = second.get(code);
+    const left = x ? p.values[0] * x.weight / 100 : null;
+    const right = y ? p.values[1] * y.weight / 100 : null;
+    const direct = code === p.codes[2] ? p.values[2] : 0;
+    const amount = (left ?? 0) + (right ?? 0) + direct;
+    const name = [...new Set([x?.name,y?.name].filter(Boolean))].join(' / ');
+    return {code,name,left,right,direct,amount,share:100*amount/total};
+  }).sort((x,y) => y.amount-x.amount || x.code.localeCompare(y.code));
+  return {rows,total,coverage:rows.reduce((sum,row) => sum+row.share,0)};
+}
+export type StockExposureEstimate = NonNullable<ReturnType<typeof stockExposure>>;
+
 export function compareFunds(a: FundDisclosure, b: FundDisclosure, origin?: Portfolio) {
   if (a.code === b.code || a.period !== b.period) return null;
   const stocks = intersection(a.stocks, b.stocks);
@@ -56,6 +77,7 @@ export function compareFunds(a: FundDisclosure, b: FundDisclosure, origin?: Port
     ? (matched.values[0] * main.left + matched.values[1] * main.right) / total : null;
   return {
     stocks, overlap: stocks.reduce((s,x) => s+x.smaller, 0), sectors, viaFunds,
+    exposure: matched && total > 0 ? stockExposure(a,b,matched,total) : null,
     direct: matched ? [a,b].filter(d => d.stocks.some(s => s.code === matched.codes[2])).map(d => d.name) : null,
   };
 }
