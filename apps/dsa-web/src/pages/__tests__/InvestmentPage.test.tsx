@@ -1,8 +1,9 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { expect, it, vi } from 'vitest';
 import { stocksApi } from '../../api/stocks';
 import NoticeReview from '../../components/NoticeReview';
+import PracticeBook from '../../components/PracticeBook';
 import PracticeTrend from '../../components/PracticeTrend';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
@@ -404,12 +405,55 @@ it('saves practice separately and replays the original observation without new p
   } finally { vi.restoreAllMocks(); localStorage.clear(); }
 });
 
-it('keeps malformed practice records intact', () => {
-  localStorage.setItem('dsa.investment.practice.v1','[{}]');
+it('counts saved answers by initial stock alignment on the same samples even while filtering misses', () => {
+  const key = 'dsa.investment.practice.v1';
+  const saved = (stockCode:string, end:number, slope:number, move:number, guess:number) => ({
+    guess, history:{stockCode,period:'daily',data:Array.from({length:end+60},(_,i) => {
+      // The earlier prefix and the later bars deliberately point the other way.
+      let close = 100-i;
+      if (i>=end-60) close = 100+slope*(i-end+1);
+      if (i>=end) close = i===end+19 ? 100+move : 100-slope*(i-end+1);
+      return {date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),open:close,high:close,low:close,close};
+    })},
+  });
+  const original = JSON.stringify([
+    saved('000001',60,1,-1,0), saved('000001',120,1,1,1),
+    saved('000002',120,-1,1,0), saved('000003',60,0,0,1),
+  ]);
+  localStorage.setItem(key,original);
+  try {
+    render(<PracticeBook end={60} busy={false} onRetry={vi.fn()}/>);
+    const scores = (label:string) => within(screen.getByRole('row',{name:new RegExp(label)}))
+      .getAllByRole('cell').map(cell => cell.textContent);
+    expect(scores('全部')).toEqual(['2/4','2/4']);
+    expect(scores('多头')).toEqual(['1/2','1/2']);
+    expect(scores('空头')).toEqual(['0/1','1/1']);
+    expect(scores('分化')).toEqual(['1/1','0/1']);
+    fireEvent.click(screen.getByText('只看错题'));
+    fireEvent.click(screen.getByRole('button',{name:'多头'}));
+    expect(screen.getAllByText('重练本题')).toHaveLength(1);
+    expect(screen.getByText('000001 · 2025-04-30 · 多头')).toBeVisible();
+    expect(scores('全部')).toEqual(['2/4','2/4']);
+    expect(scores('多头')).toEqual(['1/2','1/2']);
+    fireEvent.click(screen.getByRole('button',{name:'分化'}));
+    expect(screen.getByText('该组暂无错题。')).toBeVisible();
+    fireEvent.click(screen.getByRole('button',{name:'全部'}));
+    expect(screen.getAllByText('重练本题')).toHaveLength(2);
+    expect(localStorage.getItem(key)).toBe(original);
+  } finally { localStorage.removeItem(key); }
+});
+
+it.each(['malformed','duplicate'])('protects %s practice records without scoring or overwriting them', kind => {
+  const record = {guess:0,history:{stockCode:'000001',period:'daily',data:Array.from({length:120},(_,i) => ({
+    date:new Date(Date.UTC(2025,0,i+1)).toISOString().slice(0,10),close:10,
+  }))}};
+  const original = kind==='malformed' ? '[{}]' : JSON.stringify([record,{...record,guess:1}]);
+  localStorage.setItem('dsa.investment.practice.v1',original);
   render(<MemoryRouter><InvestmentPage /></MemoryRouter>);
   fireEvent.click(screen.getByRole('button',{name:'历史行情练习'}));
   expect(screen.getByText(/练习本不可读/)).toBeVisible();
-  expect(localStorage.getItem('dsa.investment.practice.v1')).toBe('[{}]');
+  expect(screen.queryByRole('table',{name:/第 20 根收盘方向/})).toBeNull();
+  expect(localStorage.getItem('dsa.investment.practice.v1')).toBe(original);
   localStorage.clear();
 });
 
