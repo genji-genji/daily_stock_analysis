@@ -565,6 +565,46 @@ test('NAV review distinguishes cost from peaks, handles partial data and resets 
   await expect(box.getByText(/区间最大回撤|同日数据不全|盘后等正式净值/)).toHaveCount(0);
 });
 
+test('published and delayed NAVs stay separate from prior drawdowns and never turn into account gains',async ({page})=>{
+  const url = new URL('/investment#funds',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.clock.setFixedTime(new Date('2025-03-07T10:10:00Z'));
+  await page.setViewportSize({width:320,height:844});
+  let refreshed = false;
+  await page.route('**/scenario-prices?*',route=>{
+    const address = new URL(route.request().url());
+    const code = address.pathname.split('/').at(-2);
+    expect(address.search).toBe('?kind=fund');
+    expect(route.request().postData()).toBeNull();
+    const dates = Array.from({length:600},(_,i)=>new Date(Date.UTC(2025,2,6-599+i)).toISOString().slice(0,10));
+    const check = {date:'2025-03-07',checked:'2025-03-07T18:00:00+08:00'};
+    const point = code==='111111' ? {status:'observed',value:1.05} :
+      refreshed ? {status:'distribution'} : {status:'missing'};
+    return route.fulfill({json:{code,name:'虚构基金'+code,source:'fixture',kind:'fund',
+      dates,prices:dates.map(()=>1),nav_check:{...check,...point}}});
+  });
+  await page.goto(url.href);
+  const box = page.getByRole('region',{name:'基金披露对照'});
+  await box.getByLabel('第一只公开基金').fill('111111');
+  await box.getByLabel('第二只公开基金').fill('222222');
+  const lookup = box.getByRole('button',{name:'查看净值回撤'});
+  await lookup.click();
+  await expect(box.getByText('盘后单位净值 · 2025-03-07')).toBeVisible();
+  await expect(box.getByText(/单位净值 1.0500.*2025-03-06 5.00%/)).toBeVisible();
+  await expect(box.getByText(/期末单位净值 1.0000/)).toHaveCount(2);
+  await expect(box.getByText(/还没有当日记录/)).toBeVisible();
+  await expect(box.getByText(/暂不比较当日涨跌/)).toBeVisible();
+  await page.getByText('盘后简报',{exact:true}).click();
+  await expect(box.getByText(/与基金公司披露核对/)).toBeVisible();
+  refreshed = true;
+  await lookup.click();
+  await expect(box.getByText(/有分红等标记/)).toBeVisible();
+  await expect(box.getByText(/还没有当日记录/)).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  await box.getByLabel('第二只公开基金').fill('333333');
+  await expect(box.getByText(/盘后单位净值|有分红等标记|与基金公司披露核对/)).toHaveCount(0);
+});
+
 test('fund disclosures compare only matching quarters and keep asset values local', async ({page}) => {
   const url = new URL('/investment', origin);
   expect(url.hostname).toBe('127.0.0.1');

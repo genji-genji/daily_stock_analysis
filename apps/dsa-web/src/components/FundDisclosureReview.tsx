@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import apiClient from '../api';
 import { useUiLanguage } from '../contexts/UiLanguageContext';
-import { compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure } from '../utils/fundComparison';
-import type { Series, Snapshot } from '../utils/portfolioScenarios';
+import { compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure, type FundSeries } from '../utils/fundComparison';
+import type { Snapshot } from '../utils/portfolioScenarios';
 import { SnapshotPositions } from './LocalHoldings';
 import type { ScenarioStudy } from './PortfolioScenarios';
 
@@ -67,6 +67,31 @@ function NavCard({item:d,t}:{item:NavReview; t:Translate}) {
   </article>;
 }
 
+function AfterCloseNav({rows,today,t}:{rows:NavReview[];today:string;t:Translate}) {
+  const observed = rows.filter(d => d.afterClose?.status === 'observed');
+  return <div className="space-y-2 rounded-xl border border-border p-3 tabular-nums" role="status">
+    <h4 className="font-semibold">{t('盘后单位净值','After-close unit NAV')} · {today}</h4>
+    {rows.map(d => {
+      const item = d.afterClose;
+      if (!item) return null;
+      return <div key={d.code}>
+        <p><a className="underline" href={'https://fund.eastmoney.com/'+d.code+'.html'} target="_blank" rel="noopener noreferrer">
+          {d.name}</a> · {d.source} · {t('上海时间','Shanghai')} {item.checked}</p>
+        {item.status === 'observed' ?
+          <p>{t('单位净值','NAV')} <strong>{item.value.toFixed(4)}</strong> · {t('较','vs')} {d.last} {percent(item.move)}</p>
+          : <p>{item.status === 'missing' ? t('查询时该来源还没有当日记录。','No entry for this date at query time.')
+            : item.status === 'distribution' ? t('有分红等标记，暂停计算单日变化。','Distribution flag. Daily change withheld.')
+            : t('当日记录未通过核验。','Could not verify the dated entry.')}</p>}
+      </div>;
+    })}
+    {observed.length === 1 && <p>{t('只有一只基金查到可用净值，暂不比较当日涨跌。',
+      'Only one fund has a usable NAV. No same-day comparison.')}</p>}
+    <p className="text-xs text-muted-foreground">{t(
+      '只查历史净值记录，来源可能修订。用当日净值除以上一交易日净值再减 1。单日变化不代表个人盈亏，单列数据不进入回撤和压力测试。',
+      'Historical NAV entries can be revised. Divide by the prior session’s NAV and subtract 1. This change is separate from personal P/L, drawdowns and stress tests.')}</p>
+  </div>;
+}
+
 interface Props {
   today:string;
   origin?:Snapshot;
@@ -83,6 +108,7 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
   const [checkingNav,setCheckingNav] = useState(false);
   const [nav,setNav] = useState<(NavReview|null)[]>();
   const available = nav?.filter((v): v is NavReview => v !== null);
+  const updates = available?.filter(d => d.afterClose && d.checkedDay === today);
   const sameEnd = available?.length === 2 && available[0].last === available[1].last;
   const [data,setData] = useState<(FundDisclosure|null)[]>();
   const valid = codes.every(c => /^\d{6}$/.test(c)) && codes[0] !== codes[1];
@@ -93,7 +119,7 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
     try {
       setNav(await Promise.all(codes.map(async code => {
         try {
-          const r = await apiClient.get<Series>('/api/v1/stocks/' + code + '/scenario-prices', {params:{kind:'fund'}});
+          const r = await apiClient.get<FundSeries>('/api/v1/stocks/' + code + '/scenario-prices', {params:{kind:'fund'}});
           return fundDrawdown(r.data, code, today);
         } catch { return null; }
       })));
@@ -170,6 +196,7 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
           'CSI 300 is a market reference. Current benchmarks and management can differ from those applicable in past periods.')}</p>
       </>}
     </details>
+    {!!updates?.length && <AfterCloseNav rows={updates} today={today} t={t}/>}
     {brief && !!available?.length && <div className="space-y-1 rounded-xl bg-teal-500/10 p-3">
       <h4 className="font-semibold">{t('净值复核 · 各自近 60 个交易日','NAV review · Last 60 sessions per fund')}</h4>
       {available.map(d => <p key={d.code}>{d.name} · {d.last} · {t('近 20 日','20 sessions')} {percent(d.move20)}
@@ -178,6 +205,9 @@ export default function FundDisclosureReview({today,origin,brief,study}:Props) {
       {!sameEnd && <p>{t('同日数据不全，不作横向比较。','Missing aligned results. Read separately.')}</p>}
       <p>{brief === 'pre' ? t('盘前核对净值日期与分红。旧高点移出窗口也会缩小差距，不能单凭差距缩小判断反转。',
         'Check dates and distributions. The gap can narrow when a high rolls out, even without a reversal.') :
+        updates?.some(d => d.afterClose?.status === 'observed') ?
+        t('请将盘后记录与基金公司披露核对。若净值跌破此前谷底，重新计算回撤并复核持有理由。',
+          'Check the after-close entry against the fund manager’s disclosure. Revisit drawdown and your thesis after a new low.') :
         t('盘后等正式净值发布后再核对。若又跌破本次谷底，需重新计算回撤并复核持有理由。',
           'Recheck after NAV publication. A new low calls for a fresh drawdown calculation and thesis review.')}</p>
     </div>}

@@ -1,4 +1,5 @@
 import unittest
+from math import inf, nan
 from datetime import date, datetime
 from unittest.mock import patch
 
@@ -6,7 +7,7 @@ from fastapi import HTTPException
 
 from api.v1.endpoints.stocks import scenario_prices
 from src.core.trading_calendar import get_trading_dates
-from src.services.scenario_prices import CST, align, fund_rows, load_series, market_rows
+from src.services.scenario_prices import CST, after_close_nav, align, fund_rows, load_series, market_rows
 
 
 class ScenarioPricesTest(unittest.TestCase):
@@ -36,6 +37,36 @@ class ScenarioPricesTest(unittest.TestCase):
                 self.assertEqual(len(result["dates"]), 600)
                 self.assertEqual(result["dates"][-1], last)
                 self.assertEqual(result["prices"][-1], value)
+                if day == 2:
+                    self.assertIsNone(result["nav_check"])
+                else:
+                    self.assertEqual(result["nav_check"]["value"], 1.1 if day == 4 else 1.2)
+
+    def test_same_day_observation_needs_a_closed_session_and_never_uses_tomorrow(self):
+        today = "2025-01-06"
+        now = datetime(2025, 1, 6, 15, tzinfo=CST)
+        rows = [("2025-01-03", 2.3, False), ("2025-01-07", 2.9, False)]
+        self.assertEqual(after_close_nav(rows, now), {
+            "date": today, "checked": "2025-01-06T15:00:00+08:00", "status": "missing",
+        })
+        rows.append((today, 2.4, False))
+        self.assertIsNone(after_close_nav(rows, now.replace(hour=14, minute=59)))
+        self.assertIsNone(after_close_nav(rows, now.replace(day=5)))
+        with patch("src.services.scenario_prices.get_trading_dates", return_value=None):
+            self.assertIsNone(after_close_nav(rows, now))
+        self.assertEqual(after_close_nav(rows, now)["value"], 2.4)
+
+    def test_bad_or_distributed_nav_is_not_an_ordinary_daily_change(self):
+        now = datetime(2025, 1, 6, 18, tzinfo=CST)
+        day = now.date().isoformat()
+        for value in [0, -1, inf, nan, None, "1.2", True]:
+            check = after_close_nav([(day, value, False)], now)
+            self.assertEqual(check["status"], "invalid")
+            self.assertNotIn("value", check)
+        self.assertEqual(after_close_nav([(day, 1.0, False)] * 2, now)["status"], "invalid")
+        distribution = after_close_nav([(day, 1.0, True)], now)
+        self.assertEqual(distribution["status"], "distribution")
+        self.assertNotIn("value", distribution)
 
     def test_requires_exact_sessions_finite_positive_and_unique(self):
         days = ["2025-01-06", "2025-01-07"]

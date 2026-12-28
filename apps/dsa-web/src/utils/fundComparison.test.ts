@@ -1,4 +1,4 @@
-import {expect, it} from 'vitest';
+import {expect, it, vi} from 'vitest';
 import {compareFunds, fundDrawdown, returnToBase, verifyDisclosure, type FundDisclosure} from './fundComparison';
 
 const portfolio = {codes:['111111','222222','600011'], values:[120,180,40], cash:60, limit:50};
@@ -84,6 +84,42 @@ it('does not match a trough to a later high or call a partial bounce a full reco
   expect(r.needed).toBeCloseTo(25);
   d.prices.fill(100);
   expect(fundDrawdown(d,d.code,today)).toMatchObject({worst:null, below:0, needed:0});
+});
+
+it('isolates dated after-close NAV from the previous window, including a new low', () => {
+  const prices = daily();
+  const date = '2025-01-06';
+  prices.dates[599] = '2025-01-03';
+  const nav_check = {date, checked:date+'T17:00:00+08:00', status:'observed' as const, value:70};
+  const result = fundDrawdown({...prices,nav_check},prices.code,date);
+  expect(result.afterClose).toMatchObject({status:'observed',value:70,checked:'17:00'});
+  if (result.afterClose?.status !== 'observed') throw Error('Missing NAV');
+  expect(result.afterClose.move).toBeCloseTo(-30);
+  expect(result).toMatchObject({last:'2025-01-03',value:100,worst:null,move20:0,below:0});
+  expect(prices.prices).toHaveLength(600);
+  expect(prices.prices.at(-1)).toBe(100);
+});
+
+it('withholds early, future, missing, flagged or invalid NAV updates and retains the historical window', () => {
+  const d = daily();
+  const date = '2025-01-06';
+  const check = {date, checked:date+'T18:30:00+08:00', status:'observed' as const, value:95};
+  const clock = vi.spyOn(Date,'now').mockReturnValue(Date.parse(check.checked));
+  try {
+    for (const change of [
+      {date:'2025-01-03'}, {checked:'2025-01-06T14:59:59+08:00'},
+      {checked:'2025-01-06T18:30:01+08:00'}, {checked:'2025-01-06T17:00:00Z'},
+    ]) expect(fundDrawdown({...d,nav_check:{...check,...change}},d.code,date).afterClose).toBeNull();
+    for (const status of ['distribution','missing','invalid'] as const) {
+      const r = fundDrawdown({...d,nav_check:{...check,status}},d.code,date);
+      expect(r.afterClose).toEqual({checked:'18:30',status});
+      expect(r.value).toBe(100);
+    }
+    for (const value of [0,-2,NaN,Infinity,undefined]) {
+      const r = fundDrawdown({...d,nav_check:{...check,value}},d.code,date);
+      expect(r.afterClose?.status).toBe('invalid');
+    }
+  } finally { clock.mockRestore(); }
 });
 
 it('keeps simple reported loss arithmetic independent of market NAV history', () => {

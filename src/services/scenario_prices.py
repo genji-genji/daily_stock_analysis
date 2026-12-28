@@ -26,7 +26,7 @@ def fund_rows(text, code):
     points = []
     for item in _field(text, "Data_netWorthTrend")[-650:]:
         day = datetime.fromtimestamp(item["x"] / 1000, CST).date().isoformat()
-        points.append((day, item["y"], bool(item.get("unitMoney"))))
+        points.append((day, item.get("y"), bool(item.get("unitMoney"))))
     return _field(text, "fS_name"), points
 
 
@@ -53,6 +53,29 @@ def align(rows, sessions):
     return [values[d] for d in sessions]
 
 
+def after_close_nav(rows, now):
+    """Report only what the historical NAV feed shows for today's closed session."""
+    day = now.date()
+    if now.hour < 15:
+        return None
+    sessions = get_trading_dates("cn", day, day)
+    if sessions is None or len(sessions) != 1 or sessions[0].date() != day:
+        return None
+    target = day.isoformat()
+    check = dict(date=target, checked=now.isoformat(timespec="seconds"))
+    matches = [(value, distribution) for stamp, value, distribution in rows if stamp == target]
+    if not matches:
+        return dict(check, status="missing")
+    if len(matches) != 1:
+        return dict(check, status="invalid")
+    value, distribution = matches[0]
+    if distribution:
+        return dict(check, status="distribution")
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        return dict(check, status="invalid")
+    return dict(check, status="observed", value=value)
+
+
 def load_series(code, kind):
     now = datetime.now(CST)
     # Exclude today's still-unsettled NAV even after the equity close.
@@ -76,4 +99,8 @@ def load_series(code, kind):
         response.raise_for_status()
         name, rows = market_rows(response.json(), symbol, kind)
         source = "Tencent"
-    return dict(code=code, kind=kind, source=source, name=name, dates=sessions, prices=align(rows, sessions))
+    series = dict(code=code, kind=kind, source=source, name=name, dates=sessions, prices=align(rows, sessions))
+    if kind == "fund":
+        # Never append this observation to the common window used by portfolio scenarios.
+        series["nav_check"] = after_close_nav(rows, now)
+    return series

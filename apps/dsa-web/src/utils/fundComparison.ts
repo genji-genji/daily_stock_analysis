@@ -67,7 +67,26 @@ export function returnToBase(holdingPct: number | null) {
   return -100 * holdingPct / (100 + holdingPct);
 }
 
-export function fundDrawdown(data: Series, code: string, today: string) {
+// A separate dated observation. Never add it to the aligned scenario or drawdown history.
+export type FundSeries = Series & {nav_check?: {
+  date:string; checked:string; status:'observed'|'missing'|'distribution'|'invalid'; value?:number;
+} | null};
+
+function afterClose(check: FundSeries['nav_check'], today: string, previous: number) {
+  if (!check || check.date !== today || typeof check.checked !== 'string'
+      || check.checked.slice(0,10) !== today || !/^\d{4}-\d{2}-\d{2}T(?:1[5-9]|2[0-3]):[0-5]\d:[0-5]\d\+08:00$/.test(check.checked)
+      || !Number.isFinite(Date.parse(check.checked)) || Date.parse(check.checked) > Date.now()) return null;
+  const checked = check.checked.slice(11,16);
+  const {status,value} = check;
+  if (status === 'missing' || status === 'distribution') return {checked,status} as const;
+  if (status === 'observed' && typeof value === 'number' && value > 0) {
+    const move = 100 * (value / previous - 1);
+    if (Number.isFinite(move)) return {checked,status,value,move} as const;
+  }
+  return {checked,status:'invalid'} as const;
+}
+
+export function fundDrawdown(data: FundSeries, code: string, today: string) {
   const {prices, dates, source, name} = data;
   if (data.kind !== 'fund' || data.code !== code || !name || !source ||
       !Array.isArray(prices) || !Array.isArray(dates) || prices.length !== 600 || dates.length !== prices.length ||
@@ -85,6 +104,7 @@ export function fundDrawdown(data: Series, code: string, today: string) {
   const last = nav.length - 1;
   return {
     code, name, source, first:days[0], last:days[last], value:nav[last],
+    afterClose:afterClose(data.nav_check, today, nav[last]), checkedDay:today,
     peakDate:days[high], peak:nav[high], below:100 * (1 - nav[last] / nav[high]),
     needed:100 * (nav[high] / nav[last] - 1), move20:100 * (nav[last] / nav[last-20] - 1),
     worst:episode && {
