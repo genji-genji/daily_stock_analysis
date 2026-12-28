@@ -1,10 +1,12 @@
 import unittest
+from datetime import date, datetime
 from unittest.mock import patch
 
 from fastapi import HTTPException
 
 from api.v1.endpoints.stocks import scenario_prices
-from src.services.scenario_prices import align, fund_rows, market_rows
+from src.core.trading_calendar import get_trading_dates
+from src.services.scenario_prices import CST, align, fund_rows, load_series, market_rows
 
 
 class ScenarioPricesTest(unittest.TestCase):
@@ -20,6 +22,20 @@ class ScenarioPricesTest(unittest.TestCase):
             align(rows, ["2024-01-01"])
         with self.assertRaises(ValueError):
             fund_rows(raw, "000012")
+
+    def test_nav_window_stays_on_previous_session_across_new_year(self):
+        dates = get_trading_dates("cn", date(2024, 1, 1), date(2026, 12, 31))
+        rows = [(d.date().isoformat(), 1.0, False) for d in dates[-600:]]
+        rows.extend([("2027-01-04", 1.1, False), ("2027-01-05", 1.2, False)])
+        with patch("src.services.scenario_prices.requests.get"), \
+                patch("src.services.scenario_prices.fund_rows", return_value=("sample", rows)), \
+                patch("src.services.scenario_prices.datetime") as clock:
+            for day, last, value in [(2, "2026-12-31", 1.0), (4, "2026-12-31", 1.0), (5, "2027-01-04", 1.1)]:
+                clock.now.return_value = datetime(2027, 1, day, 17, tzinfo=CST)
+                result = load_series("000011", "fund")
+                self.assertEqual(len(result["dates"]), 600)
+                self.assertEqual(result["dates"][-1], last)
+                self.assertEqual(result["prices"][-1], value)
 
     def test_requires_exact_sessions_finite_positive_and_unique(self):
         days = ["2025-01-06", "2025-01-07"]

@@ -213,6 +213,14 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(result["tests"]["web"])
         self.assertNotIn("private detail", json.dumps(result))
 
+    def test_year_boundary_uses_only_completed_sessions_without_fetching_prices(self):
+        opening = datetime(2027, 1, 4, 14, 59, tzinfo=CST)
+        expected = [f"2026-12-{day}" for day in (22, 23, 24, 25, 28, 29, 30, 31)]
+        self.assertEqual(window(opening)[1], expected)
+        self.assertEqual(window(opening.replace(hour=15, minute=0))[1], expected + ["2027-01-04"])
+        self.assertEqual(window(datetime(2027, 2, 14, 16, tzinfo=CST))[1],
+                         ["2027-02-01", "2027-02-02", "2027-02-03", "2027-02-04"])
+
     def test_closed_session_window(self):
         for hour, expected in [(14, "2026-12-24"), (16, "2026-12-25")]:
             _, days = window(self.now.replace(day=25, hour=hour))

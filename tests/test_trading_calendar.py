@@ -33,6 +33,59 @@ def test_trading_dates_do_not_invent_sessions_for_unknown_market():
     assert trading_calendar.get_trading_dates("unknown", date(2024, 1, 2), date(2024, 1, 3)) is None
 
 
+class ShanghaiSessions2027Test(unittest.TestCase):
+    def test_official_closures_weekend_workdays_and_reopening_dates(self):
+        days = trading_calendar.get_trading_dates("cn", date(2027, 1, 1), date(2027, 12, 31))
+        self.assertIsNotNone(days)
+        self.assertEqual(len(days), 243)
+        self.assertTrue(all(d.weekday() < 5 for d in days))
+        for month, start, resume in [(1, 1, 4), (2, 5, 15), (4, 3, 6), (5, 1, 6),
+                                     (6, 9, 10), (9, 15, 16), (10, 1, 8)]:
+            with self.subTest(month=month):
+                first = date(2027, month, start)
+                reopen = date(2027, month, resume)
+                self.assertFalse(trading_calendar.is_market_open("cn", first))
+                self.assertEqual(trading_calendar.get_next_trading_date("cn", first), reopen)
+                self.assertEqual(list(trading_calendar.get_trading_dates("cn", first, reopen).date), [reopen])
+        for month, day in [(1, 31), (2, 14), (5, 8), (9, 26), (10, 9)]:
+            self.assertFalse(trading_calendar.is_market_open("cn", date(2027, month, day)))
+
+    def test_daily_bar_and_phase_at_year_boundary(self):
+        first = datetime(2027, 1, 4, 11, tzinfo=ZoneInfo("Asia/Shanghai"))
+        previous = date(2026, 12, 31)
+        self.assertEqual(trading_calendar.get_next_trading_date("cn", previous), first.date())
+        self.assertEqual(trading_calendar.get_effective_trading_date("cn", first), previous)
+        self.assertEqual(trading_calendar.infer_market_phase("cn", first).value, "intraday")
+        self.assertEqual(trading_calendar.infer_market_phase("cn", first.replace(hour=12)).value, "lunch_break")
+        self.assertEqual(trading_calendar.infer_market_phase("cn", first.replace(day=1)).value, "non_trading")
+        self.assertEqual(trading_calendar.get_effective_trading_date("cn", first.replace(hour=15)), first.date())
+        self.assertEqual(trading_calendar.resolve_historical_daily_bar_date("cn", first.date(), "intraday"), previous)
+
+    def test_native_history_unaffected_and_no_extension_beyond_announced_year(self):
+        native = trading_calendar.xcals.get_calendar("XSHG")
+        calendar = trading_calendar.get_exchange_calendar("XSHG")
+        self.assertTrue(calendar.sessions_in_range("2025-01-01", "2026-12-31").equals(
+            native.sessions_in_range("2025-01-01", "2026-12-31")))
+        self.assertIs(native, trading_calendar.xcals.get_calendar("XSHG"))
+        if native.last_session.year == 2026:
+            self.assertIsNone(trading_calendar.get_trading_dates("cn", date(2027, 12, 31), date(2028, 1, 4)))
+        else:
+            self.assertIs(calendar, native)
+
+    def test_future_native_schedule_and_other_markets_are_untouched(self):
+        for exchange, last in [("XSHG", "2028-12-29"), ("XNYS", "2026-12-31")]:
+            native = SimpleNamespace(last_session=pd.Timestamp(last))
+            with patch.object(trading_calendar.xcals, "get_calendar", return_value=native):
+                self.assertIs(trading_calendar.get_exchange_calendar(exchange), native)
+
+    def test_cn_quote_providers_share_the_first_session_after_a_holiday(self):
+        from data_provider.tencent_fetcher import _first_trading_date_on_or_after
+        from data_provider.tickflow_fetcher import TickFlowFetcher
+
+        for resolve in [_first_trading_date_on_or_after, TickFlowFetcher._first_trading_date_on_or_after]:
+            self.assertEqual(resolve(datetime(2027, 2, 5)), datetime(2027, 2, 15))
+
+
 class _FakeCalendar:
     def __init__(
         self,

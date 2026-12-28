@@ -501,6 +501,14 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
         ):
             self.assertIsNone(fetcher.get_main_indices("cn"))
 
+    def test_new_year_index_date_uses_confirmed_sessions_without_remote_trade_calendar(self):
+        fetcher = self._make_fetcher()
+        with patch.object(fetcher, "_get_trade_dates") as fallback:
+            for hour, expected in [(11, "2026-12-31"), (16, "2027-01-04")]:
+                resolved = fetcher._resolve_expected_cn_index_date(datetime(2027, 1, 4, hour))
+                self.assertEqual(resolved.isoformat(), expected)
+            fallback.assert_not_called()
+
     def test_get_main_indices_rejects_missing_pct_chg_and_survives_calendar_out_of_range(self) -> None:
         """OR-COR-12caffd3 & OR-COR-202c5b45: missing pct_chg triggers fallback; out-of-range calendar keeps valid Dec 31 close."""
         # Case 1 (OR-COR-12caffd3): missing pct_chg must not fabricate 0.0%
@@ -549,7 +557,7 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
         self.assertIsNotNone(flat_indices)
         self.assertEqual(flat_indices[0]["change_pct"], 0.0)
 
-        # Case 2 (OR-COR-202c5b45): on 2027-01-02 (outside exchange-calendars 4.13.2 range) with empty trade_cal, keep 2026-12-31 bar
+        # Explicit calendar failure must still preserve the last bar when trade_cal is empty.
         fetcher._api.trade_cal.return_value = pd.DataFrame()
         fetcher._api.index_daily.side_effect = lambda **kw: (
             pd.DataFrame(
@@ -568,7 +576,7 @@ class TestTushareFetcherFollowUps(unittest.TestCase):
         )
         with patch.object(fetcher, "_get_china_now", return_value=datetime(2027, 1, 2, 16, 0)), patch.object(
             fetcher, "_check_rate_limit"
-        ):
+        ), patch("src.core.trading_calendar.get_exchange_calendar", side_effect=ValueError("unavailable")):
             out_of_range_indices = fetcher.get_main_indices("cn")
 
         self.assertIsNotNone(out_of_range_indices)
