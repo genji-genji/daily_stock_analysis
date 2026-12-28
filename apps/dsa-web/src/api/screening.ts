@@ -237,6 +237,8 @@ export type ScreeningScreenResponse = {
   runId?: string;
   strategy?: string;
   market?: string;
+  snapshotSource?: string;
+  degradation?: string[];
   snapshotCount?: number;
   afterFilterCount?: number;
   llmRanked?: boolean;

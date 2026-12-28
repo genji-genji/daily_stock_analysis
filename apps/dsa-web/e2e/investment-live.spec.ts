@@ -866,6 +866,50 @@ test('fund disclosures compare only matching quarters and keep asset values loca
   expect(seen).toHaveLength(10);
 });
 
+test('pre-market separates screen time from cached and undated prices', async ({ page }) => {
+  const url = new URL('/investment',origin);
+  expect(url.hostname).toBe('127.0.0.1');
+  await page.clock.setFixedTime(new Date('2025-03-07T00:30:00Z'));
+  await page.setViewportSize({width:320,height:800});
+  const summary = {run_id:'example',market:'cn',strategy:'quality_value',
+    created_at:'2025-03-05T17:45:00.123456',snapshot_source:'last_good_cache'};
+  const result = {candidate_count:1,candidates:[{code:'000001',name:'示例候选'}],snapshot_count:42};
+  await page.route('**/screening/history?*',route => route.fulfill({json:{runs:[summary]}}));
+  await page.route('**/screening/history/example',route => route.fulfill({json:{...summary,result}}));
+  let requests = 0;
+  await page.route('**/screening/screen/rules',route => route.fulfill({json:{
+    ...result, ranking_mode:'factor', snapshot_source:++requests === 1 ? 'last_good_cache' : 'sina',
+  }}));
+  await page.goto(url.href);
+  const panel = page.locator('#desk-screen');
+  const brief = page.getByRole('region',{name:'站内简报'});
+  await brief.getByText('盘前简报',{exact:true}).click();
+  for (const section of [brief,panel]) {
+    await expect(section).toContainText('历史筛选保存于 2025-03-06 01:45:00 上海时间 · 1 个自然日前');
+    await expect(section).toContainText('缓存快照');
+    await expect(section).toContainText('排序方式未知');
+  }
+  expect(requests).toBe(0);
+  await expect(panel.getByText(/示例候选/)).toBeVisible();
+  await expect(brief.getByText(/示例候选/)).toHaveCount(0);
+  await panel.getByText('运行筛选').click();
+  await expect(brief).toContainText('本次筛选返回于 2025-03-07 08:30:00 上海时间');
+  await expect(brief).toContainText('缓存快照');
+  await expect(brief.getByText(/示例候选/)).toHaveCount(0);
+  await page.clock.setFixedTime(new Date('2025-03-07T00:30:01Z'));
+  await panel.getByText('运行筛选').click();
+  await expect(brief).toContainText('Sina');
+  await expect(brief).toContainText('因子排序');
+  await expect(brief.getByText(/示例候选/)).toBeVisible();
+  await page.clock.setFixedTime(new Date('2025-03-07T16:00:00Z'));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(brief).toContainText('1 个自然日前');
+  await expect(brief.getByText(/示例候选/)).toHaveCount(0);
+  await expect(panel.getByText(/示例候选/)).toBeVisible();
+  expect(requests).toBe(2);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
 test('mobile candidate to disclosures, local note and due review', async ({ page }) => {
   test.setTimeout(120000);
   const url = new URL('/investment', origin);

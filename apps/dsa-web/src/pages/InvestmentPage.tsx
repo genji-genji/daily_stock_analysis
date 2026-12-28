@@ -20,7 +20,7 @@ import NoticeReview from '../components/NoticeReview';
 import { FinancialReadout } from '../components/StockValuation';
 import MarketContext from '../components/MarketContext';
 import WatchReview from '../components/WatchReview';
-import { dailyNotice, dailyReview } from '../utils/investment';
+import { dailyNotice, dailyReview, screeningTime } from '../utils/investment';
 import { formatSignedPct } from '../utils/portfolioFormat';
 
 function useRead<T>(loader: (key: string) => Promise<T>, key: string) {
@@ -48,13 +48,21 @@ async function candidates(key: string) {
   const [strategy, mode] = key.split(':');
   if (mode === 'run') {
     const result = await screeningApi.screenRules(strategy);
-    return {result, date: new Date().toLocaleString()};
+    return {result, date: new Date().toISOString(), archived: false, source: result.snapshotSource};
   }
   const list = await screeningApi.getHistory({market: 'cn', strategy, limit: 1});
   if (!list.runs.length) return null;
-  const run = await screeningApi.getRun(list.runs[0].runId);
-  return {result: run.result, date: run.createdAt};
+  const first = list.runs[0];
+  const run = await screeningApi.getRun(first.runId);
+  if (run.runId !== first.runId || run.strategy !== strategy || run.market !== 'cn')
+    throw new Error('Unexpected screening history');
+  return {result: run.result, date: run.createdAt, archived: true,
+    source: run.snapshotSource || run.result.snapshotSource || first.snapshotSource};
 }
+
+const screenFeeds = new Map([
+  ['sina','Sina'], ['efinance','efinance'], ['akshare_em','AKShare'], ['em_datacenter','Eastmoney'], ['tushare','Tushare'],
+]);
 
 const card = 'min-w-0 [overflow-wrap:anywhere] rounded-2xl border border-border bg-card p-3 sm:p-5 shadow-sm';
 const row = 'flex flex-wrap items-center justify-between gap-2 border-b border-border/60 py-3 last:border-0';
@@ -151,6 +159,24 @@ export default function InvestmentPage() {
   const account = useRead(snapshot, portfolioKey);
   const risks = useRead(risk, portfolioKey);
   const pool = useRead(candidates, query);
+  const screen = pool?.value;
+  const time = screen && screeningTime(screen.date);
+  const feed = screenFeeds.get(screen?.source ?? '');
+  const stale = screen?.result.degradation?.some(item => item.startsWith('Snapshot source fallback: last_good_cache stale'));
+  const cached = stale || screen?.source === 'last_good_cache' || screen?.result.snapshotSource === 'last_good_cache';
+  const showPicks = time?.days === 0 && feed && !cached;
+  const ranking = screen?.result.rankingMode ?? (screen?.result.llmRanked == null ? '' : screen.result.llmRanked ? 'llm' : 'factor');
+  const screenSummary = screen && <div className="my-2 space-y-1 text-sm">
+    <p>{screen.archived ? t('历史筛选保存于','Screen saved') : t('本次筛选返回于','Screen received')}{' '}
+      {time ? <>{time.stamp} {t('上海时间','Shanghai')}
+        {time.days > 0 && <> · {time.days} {t('个自然日前',time.days === 1 ? 'calendar day ago' : 'calendar days ago')}</>}</>
+        : t('时间待核实','Time unverified')}</p>
+    <p>{screen.result.candidateCount} {t('只候选','candidates')} · {ranking === 'llm' ? t('模型排序','Model ranked')
+      : ranking === 'factor' ? t('因子排序','Factor ranked') : t('排序方式未知','Ranking unknown')} · {t('快照样本','Snapshot size')} {screen.result.snapshotCount ?? '—'}</p>
+    <p className={showPicks ? muted : 'font-medium'}>{stale ? t('过期缓存','Stale cache') : cached ? t('缓存快照','Cached snapshot')
+      : feed ?? t('快照来源未知','Unknown source')} · {t('筛选时间不能确认行情日期，请点选候选核对最近收盘日。',
+        'Screen time does not establish the quote date. Open a candidate to check the latest close.')}</p>
+  </div>;
   const chart = useRead(history, symbol ? symbol + ':' + version + ':' + lookup : '');
   const [request, setRequest] = useState('');
   const facts = useRead(evidence, request);
@@ -271,9 +297,11 @@ export default function InvestmentPage() {
           {!notes ? unavailable : !due.length ? t('本地没有到期记录','No local reviews due') :
             due.map(n => <button key={n.code} className="block text-left underline"
               onClick={() => pick(n.code,'thesis-editor')}>{n.due} · {n.code} · {n.invalidation}</button>)}
-          <p>{t('筛选记录','Screen')} · {strategy} · {!pool ? loading : pool.failed ? unavailable :
-            !pool.value ? t('无记录','No run') : pool.value.date + ' · ' + pool.value.result.candidateCount + t(' 只候选',' candidates')}</p>
-          {pool?.value?.result.candidates.slice(0,3).map(c =>
+          <p>{t('筛选记录','Screen')} · {strategy}</p>
+          {!pool ? loading : pool.failed ? unavailable : screenSummary || t('无记录','No run')}
+          {screen && !showPicks && <p>{t('盘前仅列出今天筛选且来源明确的非缓存候选。可查看原名单或重新筛选。',
+            'Only same-day screens from known, non-cache sources are listed here. View the list or run another screen.')}</p>}
+          {showPicks && screen?.result.candidates.slice(0,3).map(c =>
             <button key={c.code} className="mr-3 underline" onClick={() => pick(c.code)}>{c.code} {c.name}</button>)}
           <a href="#desk-screen" className="underline">{t('核对筛选样本与排序','Check sample and ranking')}</a>
         </> : <>
@@ -381,9 +409,7 @@ export default function InvestmentPage() {
         <p className={muted}>{t('此处仅用规则和行情快照，不调用模型。历史结果可能包含模型排序。','New runs use snapshot rules only. Past results may include model ranking.')}</p>
         {!pool ? loading : pool.failed ? t('无法筛选，请在完整筛选中检查配置。','Check screening settings.') :
           !pool.value ? t('暂无历史，运行筛选后查看。','Run a screen to see candidates.') :
-          <><p className={muted}>{pool.value.date} · {pool.value.result.candidateCount} {t('只','stocks')}</p>
-          <p className={muted}>{pool.value.result.llmRanked ? t('模型排序','Model ranked') :
-            t('因子排序','Factor ranked')} · {t('快照样本','Snapshot size')} {pool.value.result.snapshotCount ?? '—'}</p>
+          <>{screenSummary}
           {pool.value.result.warnings?.map((w,i) => <p key={i}>{w}</p>)}
           {pool.value.result.candidates.slice(0,10).map(c => <button key={c.code} className={row + ' w-full text-left'}
             onClick={() => pick(c.code)}><strong>{c.name} · {c.code}</strong>

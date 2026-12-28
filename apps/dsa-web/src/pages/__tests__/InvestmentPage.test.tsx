@@ -7,7 +7,19 @@ import PracticeBook from '../../components/PracticeBook';
 import PracticeTrend from '../../components/PracticeTrend';
 import CandleLesson from '../../components/CandleLesson';
 import InvestmentPage from '../InvestmentPage';
-import { dailyReview, replayByOutcome, trendOf } from '../../utils/investment';
+import { dailyReview, replayByOutcome, screeningTime, trendOf } from '../../utils/investment';
+
+it('dates archived runs by Shanghai midnight and respects explicit offsets', () => {
+  const now = new Date('2025-03-01T16:00:00Z');
+  for (const value of ['2025-03-01T15:59:59.123456','2025-03-01T23:59:59+08:00','2025-03-01T15:59:59Z'])
+    expect(screeningTime(value,now)).toEqual({stamp:'2025-03-01 23:59:59',days:1});
+  expect(screeningTime('2025-03-01T16:00:00',now)).toEqual({stamp:'2025-03-02 00:00:00',days:0});
+});
+
+it('does not assign a screen date to missing, invalid or future timestamps', () => {
+  for (const value of [null,undefined,'2025-02-29T00:00:00','2025-03-01','2025-03-01T24:00:00','2025-03-02T00:00:01+08:00'])
+    expect(screeningTime(value,new Date('2025-03-01T16:00:00Z'))).toBeNull();
+});
 
 it('balances actual rises and falls within each sample instead of averaging yearly scores', () => {
   const upYear = {scored:10,hits:9,baseline:9,bullish:10,bullHits:9,bearish:0,bearHits:0,mixed:3,flat:2};

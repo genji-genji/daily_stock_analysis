@@ -18,6 +18,21 @@ function validDate(date: string) {
     && new Date(date).toISOString().slice(0,10) === date;
 }
 
+const shanghaiTime = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Shanghai', dateStyle: 'short', timeStyle: 'medium',
+});
+
+// ScreeningRun stores UTC without a zone. Count calendar boundaries, not full 24-hour periods.
+export function screeningTime(value?: string | null, now = new Date()) {
+  if (!value || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)?$/.test(value)
+    || !validDate(value.slice(0,10))) return null;
+  const instant = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : value + 'Z');
+  if (!Number.isFinite(instant) || instant > now.getTime()) return null;
+  const stamp = shanghaiTime.format(instant);
+  const day = (s: string) => Date.parse(s.slice(0,10));
+  return {stamp, days: (day(shanghaiTime.format(now)) - day(stamp)) / 86400000};
+}
+
 export function trendOf(data: StockKLineItem[]) {
   const bars = [...data].sort((a, b) => a.date.localeCompare(b.date)).slice(-120);
   if (bars.length < 60 || bars.some((b, i) => !Number.isFinite(b.close) || b.close <= 0 ||
