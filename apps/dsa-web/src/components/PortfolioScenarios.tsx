@@ -22,6 +22,7 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
   const total = p.values.reduce((v, x) => v + x, p.cash);
   const target = r.minFraction;
   const [hold, next, , rebound] = r.rows;
+  const stress = r.holdStress;
   const weaker = r.metrics.slice(0, 2).filter(m => m.weak && m.move60 < r.metrics[3].move60);
   const cuts = r.trialCuts?.map(value => value.toFixed(2));
   const modes = {
@@ -86,6 +87,31 @@ function Results({r, p, t, fill}: {r: Report; p: Portfolio; t: Translate; fill: 
         {row.mode === 'rebound' && <p>{t('两只均未触发','Neither triggered')} {row.neverTriggered}/{r.windows}</p>}
       </div>)}
     </div>
+    {stress && <details className="space-y-3 rounded-xl border border-border p-3">
+      <summary className="cursor-pointer font-semibold">{t('持有亏损最重时，换个方案会怎样？','How did the alternatives fare at the worst holding loss?')}</summary>
+      <p>{t('同一起点','Same start')} {stress.start} → {t('持有低点','Hold low')} {stress.trough}
+        {' · '}{t('第','Session ')}{stress.day}{t(' 个交易日','')} · {t('窗口期末','Window end')} {stress.end}</p>
+      <p>{t('从起点到持有低点，沪深 300 涨跌','CSI 300 change to that close')} {pct(stress.moves[3])}
+        {' · '}{t('指数仅作对照，现金不计息。','Benchmark only. No interest on cash.')}</p>
+      <div className="space-y-1 rounded-lg bg-teal-500/10 p-2">
+        <h5 className="font-semibold">{t('继续持有时，各项贡献了多少损益？','Holding P/L by position at that close')}</h5>
+        {p.values.map((v,k) => <p key={k}>{r.metrics[k].name} · {p.codes[k]}<br/>
+          ¥{money(v)} × {pct(stress.moves[k])} ≈ ¥{money(v * stress.moves[k])}</p>)}
+        <p className="text-xs">{t('合计使用未舍入的涨跌幅和金额，逐项取整后可能有差异。',
+          'Totals use unrounded returns and amounts. Displayed figures can differ slightly.')}</p>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {stress.outcomes.map(item => <div key={item.mode} className="rounded-lg border border-border p-2">
+          <h5 className="font-semibold">{modes[item.mode]}</h5>
+          <p>{t('同日损益','P/L at hold low')} <strong>¥{money(item.atTrough)}</strong></p>
+          <p>{t('本段最大亏损','Window loss')} {loss(item.loss)} · {item.breached ? t('超限','Breached') : t('未超限','Within limit')}</p>
+          <p>{t('期末损益','Final P/L')} ¥{money(item.pnl)}</p>
+        </div>)}
+      </div>
+      <p className="text-xs text-muted-foreground">{t(
+        '上方各方案的最差日可能不同。这里事后选出持有亏损最大的一段，比较同一天相对起点的损益。只计当时已发生的模拟赎回和费用。当天少亏，仍可能在其他日期超限或期末少赚。这个例子不能预测下一次低点。',
+        'Each strategy may have a different worst day. This example selects the worst hold loss in hindsight. Same-day P/L includes only sales and fees through that close. A smaller loss then can still mean a breach later or a lower final return. This cannot predict a future low.')}</p>
+    </details>}
     <h4 className="font-semibold">{t('按年份复核 · 超限窗口和最大亏损','By year · Breaches and worst loss')}</h4>
     <p>{t('这里只列首尾在同一年的窗口。跨年窗口仍计入上方总数，首末年可能不完整。',
       'Same-year windows only. Totals above include cross-year windows. Boundary years may be partial.')}</p>

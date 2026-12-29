@@ -115,6 +115,15 @@ type MatchedWindow = {
   outcomes: {mode: Mode; loss: number; pnl: number; breached: boolean}[];
 };
 
+type HoldStress = {
+  start: string;
+  trough: string;
+  day: number;
+  end: string;
+  moves: number[];
+  outcomes: {mode: Mode; atTrough: number; loss: number; pnl: number; breached: boolean}[];
+};
+
 const lossEpsilon = 1e-7;
 const exceeded = (loss:number, limit:number) => loss > limit + lossEpsilon;
 
@@ -238,6 +247,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
   // Use only the two funds and CSI 300 to match starting conditions. Keep
   // the last 60 observations entirely outside the historical outcomes.
   const matches: MatchedWindow[] = [];
+  let holdStress: HoldStress | null = null;
   const referenceStart = dates.length - horizon;
   let eligible = 0, nextSpaced = 0, overlapping = 0, overlappingBreaches = 0;
   for (let start = 0; start < windows; start++) {
@@ -266,7 +276,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
     for (const [modeIndex, row] of summaries.entries()) {
       const trades = amounts.map((v, k) => v ? sales(row.mode, prices[k], start, trigger) : []);
       if (row.mode === 'rebound' && !trades.some(t => t.length)) row.neverTriggered++;
-      let loss = 0, pnl = 0, validationLoss = 0;
+      let loss = 0, pnl = 0, validationLoss = 0, lossDay = 0, atTrough = 0;
       for (let d = 1; d <= horizon; d++) {
         const ratio = (k: number, day: number) => prices[k][start + day] / prices[k][start];
         pnl = p.values.reduce((sum, v, k) => sum + v * (ratio(k, d) - 1), 0);
@@ -284,7 +294,8 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
             if (d >= day) pnl += amounts[k] * fraction * (ratio(k, day) * (1 - fee) - ratio(k, d));
           }
         });
-        loss = Math.max(loss, -pnl);
+        if (-pnl > loss) { loss = -pnl; lossDay = d; }
+        if (d === holdStress?.day && holdStress.start === dates[start]) atTrough = pnl;
       }
       const endCents = pnlCents(pnl);
       if (row.mode === 'hold') {
@@ -307,6 +318,17 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
       if (holdCents > 0) row.missedUpside += (holdCents - endCents) / 100;
       if (holdCents < 0) row.savedDownside += (endCents - holdCents) / 100;
       const breached = exceeded(loss,p.limit);
+      // Hold runs first. Keep the first worst window and compare all paths at
+      // that same close, including only redemptions already executed by then.
+      if (row.mode === 'hold' && loss > row.worst) {
+        holdStress = {
+          start: dates[start], trough: dates[start + lossDay], day: lossDay, end: dates[start + horizon],
+          moves: prices.map(a => change(a, start + lossDay, lossDay)), outcomes: [],
+        };
+        atTrough = -loss;
+      }
+      if (holdStress?.start === dates[start])
+        holdStress.outcomes.push({mode:row.mode, atTrough, loss, pnl, breached});
       match?.outcomes.push({mode: row.mode, loss, pnl, breached});
       if (similar && !match && row.mode === 'hold') {
         overlapping++;
@@ -323,7 +345,7 @@ export function comparePortfolio(p: Portfolio, data: Series[], amounts: number[]
   }
   const minFraction = fit.minimum();
   return {
-    first: dates[0], last: dates[last], windows, metrics, weakWindows, weakWins, asSevere, up, down,
+    first: dates[0], last: dates[last], windows, metrics, holdStress, weakWindows, weakWins, asSevere, up, down,
     comparison: {eligible, matches, reference: dates[referenceStart], cuts: [...amounts], trigger, fee,
       overlapping, overlappingBreaches},
     ...fundDays(dates, prices, p.values),

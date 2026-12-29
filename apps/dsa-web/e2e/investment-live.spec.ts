@@ -292,9 +292,9 @@ test('cent presets pass a full replay or are withheld when nearby amounts cannot
   await expect(panel.getByLabel('基金一试减金额')).toHaveValue('50.00');
   await expect(panel.getByLabel('基金二试减金额')).toHaveValue('100.01');
   await run.click();
-  await expect(panel.getByText('次日减仓',{exact:true}).locator('..')).toContainText('超限窗口 0/540');
+  await expect(panel.getByRole('heading',{level:4,name:'次日减仓',exact:true}).locator('..')).toContainText('超限窗口 0/540');
   await expect(panel.getByText(/输入总额 ¥810\.01/)).toBeVisible();
-  const hold=panel.getByText('继续持有',{exact:true}).locator('..');
+  const hold=panel.getByRole('heading',{level:4,name:'继续持有',exact:true}).locator('..');
   await panel.getByLabel('亏损参考线（元）').fill('25');
   await run.click();
   // Unrounded loss is 25.0003. It breaches 25.00 even though it displays as 25.00.
@@ -367,6 +367,13 @@ test('fund declines use aligned days, separate contrary examples and reset with 
   await day.selectOption(dates[540]);
   await expect(box).toContainText(dates[539]+' → '+dates[540]);
   await expect(box).toContainText('两只基金单日模拟损益 ¥0.00');
+  const stress=panel.locator('details').filter({has:page.locator('summary',{hasText:'持有亏损最重时'})});
+  await stress.locator('summary').click();
+  await expect(stress).toContainText('同一起点 '+dates[539]+' → 持有低点 '+dates[599]);
+  await expect(stress).toContainText('¥500.00 × -99.00% ≈ ¥-495.00');
+  await expect(stress.getByText(/同日损益/)).toHaveCount(4);
+  await expect(stress.getByText(/同日损益/).first()).toContainText('¥-631.60');
+  await expect(stress.getByText(/同日损益/).nth(1)).toContainText('¥-597.45');
   const brief=page.getByRole('region',{name:'站内简报'});
   for(const name of ['盘前简报','盘后简报']){
     await brief.getByText(name,{exact:true}).click();
@@ -381,6 +388,7 @@ test('fund declines use aligned days, separate contrary examples and reset with 
   expect(calls.sort()).toEqual(['000011?kind=fund','000012?kind=fund','000300?kind=index','600001?kind=stock']);
   await panel.getByLabel('基金一代码').fill('000013');
   await expect(page.getByRole('region',{name:'两只基金同跌的日子'})).toHaveCount(0);
+  await expect(stress).toHaveCount(0);
 });
 
 test('matching market conditions separate the lookback and compare four paths on identical dates',async ({page})=>{

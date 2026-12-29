@@ -37,6 +37,44 @@ it('does not hide a day-one breach even with full redemption and a later recover
   expect(r.rows[3].neverTriggered).toBe(1);
 });
 
+it('compares all paths at the holding low without counting sales executed later', () => {
+  const data = series();
+  data[0].prices[1] = 105;
+  data[0].prices[2] = 80;
+  data[1].prices[2] = 90;
+  data[2].prices[2] = 98;
+  data[3].prices[2] = 101;
+  data[1].prices[3] = 110;
+  data[2].prices[10] = 90;
+  data[0].prices[60] = 115;
+  data[1].prices[60] = 105;
+  const s = comparePortfolio(portfolio,data,[100,200],.05,.01).holdStress!;
+  expect(s).toMatchObject({day:2,start:data[0].dates[0],trough:data[0].dates[2],end:data[0].dates[60]});
+  s.moves.forEach((move,i) => expect(move).toBeCloseTo([-.2,-.1,-.02,.01][i]));
+  expect(s.outcomes.map(o => o.mode)).toEqual(['hold','next','staged','rebound']);
+  s.outcomes.forEach((o,i) => expect(o.atTrough).toBeCloseTo([-46,-4.05,-25.025,-46.8][i],6));
+  expect(s.outcomes[0].pnl).toBeCloseTo(25);
+  expect(s.outcomes[1].loss).toBeCloseTo(28.05);
+  expect(s.outcomes[1].breached).toBe(true);
+  expect(s.outcomes[3].pnl).toBeCloseTo(-22.8);
+});
+
+it('replaces all four paths together on a deeper loss, keeps the first tie and skips flat holds', () => {
+  const data = series(65);
+  const run = () => comparePortfolio(portfolio,data,[100,0],.05,.01);
+  expect(run().holdStress).toBeNull();
+  data[0].prices[1] = 90;
+  data[0].prices.fill(125,2,5);
+  data[0].prices[7] = data[0].prices[8] = 75;
+  const r = run();
+  const s = r.holdStress!;
+  expect(s).toMatchObject({day:5,start:data[0].dates[2],trough:data[0].dates[7],end:data[0].dates[62]});
+  expect(s.start).toBe(r.rows[0].worstStart);
+  expect(s.outcomes).toHaveLength(4);
+  expect(s.outcomes[0].atTrough).toBeCloseTo(-40);
+  expect(s.outcomes[1].atTrough).toBeCloseTo(-1);
+});
+
 it('uses actual units, charges at execution and waits until after a fund-specific rebound', () => {
   const data = series();
   data[0].prices[1] = 105;
