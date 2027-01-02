@@ -1376,6 +1376,8 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
       generated_at:day + 'T17:00:00+08:00', backfilled:false}));
     await route.fulfill({json:{
       checked_at:new Date().toISOString(), start:day, status:'failed', services:{desk:true},
+      intervals:interrupted ? {records:1,gaps:0,incomplete:true} : {records:5,gaps:1,incomplete:false,
+        longest:{start:'2025-06-06T09:30:00+08:00',end:'2025-06-07T10:15:01+08:00',seconds:89101}},
       preview:interrupted ? {build:'different',browser:'snapshotFailed'} : {build:'current',browser:'passed'},
       tests:{web:true}, interrupted, invalid_ids:interrupted ? [] : [24],
       rows:interrupted ? [] : [{date:day, id:23, count:2, verified:true, readable:false, backfilled:false, versions}],
@@ -1391,6 +1393,8 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   const toggle = page.getByRole('button',{name:/近两周复盘/});
   await toggle.click();
   await expect(page.getByText(/交易日覆盖 1\/1/)).toBeVisible();
+  await expect(page.getByText(/近两周评测记录 5 · 间隔超过 3 小时 1/)).toBeVisible();
+  await expect(page.getByText(/最长间隔 24 小时 45 分钟.*2025-06-06 09:30:00 → 2025-06-07 10:15:01/)).toBeVisible();
   await expect(page.getByText(/部署版本与本机前端源码一致.*均已显示填报快照/)).toBeVisible();
   await expect(page.getByText(/四个指数点位.*2025-06-06/)).toBeVisible();
   await page.getByRole('button',{name:/#24.*已排除/}).click();
@@ -1403,6 +1407,9 @@ test('review evidence separates excluded reports, duplicates and audit interrupt
   interrupted = true;
   await toggle.click();
   await expect(page.getByText(/复盘核对中断/)).toBeVisible();
+  await expect(page.getByText(/记录不足，无法计算间隔/)).toBeVisible();
+  await expect(page.getByText(/部分记录无法核实/)).toBeVisible();
+  await expect(page.getByText(/最长间隔/)).toHaveCount(0);
   await expect(page.getByText(/前端源码不一致.*快照读取或展示校验失败/)).toBeVisible();
   await expect(page.getByText(/均已显示填报快照/)).toHaveCount(0);
   await expect(page.getByText(/交易日覆盖|示例正文|五日方向相符/)).toHaveCount(0);

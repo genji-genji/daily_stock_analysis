@@ -143,6 +143,57 @@ def audit_once(now, apply, test):
     return result
 
 
+def audit_intervals(log: Path, checked_at: str):
+    """Summarize observed --apply timestamps, not scheduled jobs or successful reviews."""
+    current = datetime.fromisoformat(checked_at).astimezone(CST)
+    first = current.date() - timedelta(days=13)
+    times = {current}
+    incomplete = False
+    try:
+        with log.open("rb") as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                try:
+                    stamp = datetime.fromisoformat(json.loads(line)["checked_at"])
+                    if stamp.tzinfo is None or stamp > current:
+                        incomplete = True
+                        continue
+                    stamp = stamp.astimezone(CST)
+                    if stamp.date() >= first:
+                        times.add(stamp)
+                except (KeyError, TypeError, ValueError, OverflowError):
+                    incomplete = True
+    except FileNotFoundError:
+        pass
+    except OSError:
+        incomplete = True
+
+    ordered = sorted(times)
+    gaps = [(a, b) for a, b in zip(ordered, ordered[1:]) if b - a > timedelta(hours=3)]
+    summary = dict(records=len(times), gaps=len(gaps), incomplete=incomplete)
+    if gaps:
+        start, end = max(gaps, key=lambda pair: pair[1] - pair[0])
+        summary["longest"] = dict(start=start.isoformat(), end=end.isoformat(),
+                                  seconds=int((end - start).total_seconds()))
+    return summary
+
+
+def save_audit(path: Path, result):
+    log = path.with_suffix(".jsonl")
+    result["intervals"] = audit_intervals(log, result["checked_at"])
+    temp = path.with_suffix(".checked")
+    temp.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    temp.replace(path)
+    # A missing newline or interrupted write must not absorb the next record.
+    with log.open("a+b") as stream:
+        if stream.tell():
+            stream.seek(-1, 2)
+            if stream.read(1) != b"\n":
+                stream.write(b"\n")
+        stream.write(json.dumps(result).encode("utf-8") + b"\n")
+
+
 def main():
     from src.config import get_config
 
@@ -152,12 +203,7 @@ def main():
     args = parser.parse_args()
     result = audit_once(datetime.now(CST), args.apply, args.test)
     if args.apply:
-        path = audit_path(get_config())
-        temp = path.with_suffix(".checked")
-        temp.write_text(json.dumps(result, indent=2), encoding="utf-8")
-        temp.replace(path)
-        with path.with_suffix(".jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(result)+"\n")
+        save_audit(audit_path(get_config()), result)
     print(json.dumps(result, ensure_ascii=False))
     if result["status"] == "failed":
         return 1

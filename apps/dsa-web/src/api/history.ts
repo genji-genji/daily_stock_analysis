@@ -31,6 +31,10 @@ export type ReplayCounts = {
 };
 
 export type ReviewAudit = {
+  intervals?: {
+    records:number; gaps:number; incomplete:boolean;
+    longest?:{start:string; end:string; seconds:number};
+  };
   preview?: {
     build:'current'|'different'|'unknown';
     browser:'passed'|'snapshotFailed'|'failed'|'unconfigured'|'unavailable'|'skipped';

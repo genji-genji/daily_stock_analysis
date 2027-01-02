@@ -1,6 +1,8 @@
 import json
 import unittest
 from datetime import datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -199,6 +201,53 @@ class AuditTests(unittest.TestCase):
         self.assertTrue(report["rows"][0]["readable"])
         self.assertEqual(report["preview"], dict(build="unknown", browser="snapshotFailed"))
         self.assertNotIn("private detail", json.dumps(report))
+
+    def test_check_intervals_use_distinct_shanghai_times_including_failed_runs(self):
+        from scripts.audit_investment import audit_intervals
+
+        rows = [
+            {"checked_at": "2025-12-19T15:59:59Z"},  # Before Shanghai midnight, outside the 14 days.
+            {"checked_at": "2025-12-20T03:00:00+08:00", "status": "failed"},
+            {"checked_at": "2025-12-19T16:00:00Z"},
+            {"checked_at": "2025-12-19T19:00:00Z"},  # Same instant as the failed run.
+            {"checked_at": "2026-01-01T21:00:00+08:00", "log": "private detail"},
+        ]
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "checks.jsonl"
+            path.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+            summary = audit_intervals(path, "2026-01-02T00:00:01+08:00")
+        # Exactly three hours does not count. Three hours and one second does.
+        self.assertEqual(summary, dict(records=4, gaps=2, incomplete=False, longest=dict(
+            start="2025-12-20T03:00:00+08:00", end="2026-01-01T21:00:00+08:00", seconds=306 * 3600)))
+
+    def test_interval_summary_excludes_invalid_and_future_entries_without_leaking_them(self):
+        from scripts.audit_investment import audit_intervals
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "checks.jsonl"
+            now = "2026-01-02T12:00:00+08:00"
+            self.assertEqual(audit_intervals(path, now), dict(records=1, gaps=0, incomplete=False))
+            path.write_bytes(b'{"checked_at":"2026-01-02T08:00:00Z"}\n{"checked_at":"2026-01-02"}\n'
+                             b'null\n{}\nprivate detail\xff\n{"checked_at":"2026-01-02T01:00:00Z"}\n')
+            self.assertEqual(audit_intervals(path, now), dict(records=2, gaps=0, incomplete=True))
+            self.assertEqual(audit_intervals(path.parent, now), dict(records=1, gaps=0, incomplete=True))
+
+    def test_interrupted_log_does_not_swallow_the_next_check(self):
+        from scripts.audit_investment import save_audit
+
+        with TemporaryDirectory() as folder:
+            latest = Path(folder) / "checks.json"
+            log = latest.with_suffix(".jsonl")
+            initial = b'{"checked_at":"2025-06-01T03:00:00Z"}\n{"partial":'
+            log.write_bytes(initial)
+            result = dict(checked_at="2025-06-01T16:00:00+08:00")
+            save_audit(latest, result)
+            self.assertTrue(log.read_bytes().startswith(initial + b"\n"))
+            saved = json.loads(log.read_bytes().splitlines()[-1])
+            self.assertEqual(saved, json.loads(latest.read_text(encoding="utf-8")))
+            self.assertTrue(saved["intervals"]["incomplete"])
+            self.assertEqual(saved["intervals"]["records"], 2)
+            self.assertEqual(saved["intervals"]["longest"]["seconds"], 5 * 3600)
 
     def test_interrupted_audit_is_not_an_empty_pass_and_still_runs_other_checks(self):
         from scripts.audit_investment import audit_once

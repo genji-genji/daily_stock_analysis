@@ -6,6 +6,24 @@ import { ReportMarkdownBody } from './report/ReportMarkdownBody';
 
 const ratio = (hits:number,n:number) => n ? hits + '/' + n : '—';
 
+function AuditIntervals({data}:{data:NonNullable<ReviewAudit['intervals']>}) {
+  const {language} = useUiLanguage();
+  const t = (zh:string,en:string) => language === 'en' ? en : zh;
+  const {records,gaps,longest,incomplete} = data;
+  const stamp = (s:string) => s.slice(0,19).replace('T',' ');
+  return <div className={gaps || incomplete ? 'space-y-1 border-l-2 border-amber-500 pl-2' : 'space-y-1'}>
+    <p>{t('近两周评测记录','Checks logged in two weeks')} {records} · {records < 2
+      ? t('记录不足，无法计算间隔','Too few records to measure gaps')
+      : <>{t('间隔超过 3 小时','Gaps over 3 hours')} {gaps}</>}</p>
+    {longest && <p>{t('最长间隔','Longest gap')} {Math.floor(longest.seconds/3600)} {t('小时','h')} {Math.floor(longest.seconds/60)%60} {t('分钟','min')}
+      {' · '}{t('上海时间','Shanghai')} {stamp(longest.start)} → {stamp(longest.end)}</p>}
+    {incomplete && <p>{t('部分记录无法核实，请检查本机评测日志。','Some entries could not be verified. Check the local log.')}</p>}
+    <p className="text-xs text-secondary-text">{t(
+      '只比较已保存的相邻评测时间，含手动和失败记录。补录可以补齐复盘，无法证明任务按时运行。',
+      'Compares consecutive logged times, including manual and failed checks. Backfills cannot prove that checks ran on schedule.')}</p>
+  </div>;
+}
+
 function IndexReplay({data}:{data:ReviewAudit['indexReplay']}) {
   const {language} = useUiLanguage();
   const t = (zh:string,en:string) => language === 'en' ? en : zh;
@@ -149,6 +167,7 @@ export default function ReviewQuality() {
         {[report.services,report.tests].map((checks,i)=><p key={i}>{i?t('回归测试组','Test suites'):t('本机服务','Services')} ·
           {Object.keys(checks).length ? Object.entries(checks).map(([k,v])=>k+(v?' ✓':' ✗')).join(' · ') : t('未测','Untested')}</p>)}
         {report.preview && <PreviewStatus preview={report.preview}/>}
+        {report.intervals && <AuditIntervals data={report.intervals}/>}
         {report.interrupted && <p role="alert">{t('本次交易日或复盘核对中断，覆盖率与历史表现暂不可用。请检查本机评测日志。',
           'Review audit interrupted. Coverage and historical results unavailable. Check local logs.')}</p>}
       </>}
